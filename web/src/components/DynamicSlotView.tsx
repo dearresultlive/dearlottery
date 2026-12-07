@@ -79,6 +79,32 @@ export default function DynamicSlotView({
     );
   }, [currentDraw, targetDate, slotKey, directStaticUrl]);
 
+  // Keep polling periodically when 1st prize is live but 2nd-5th prizes are still awaiting OCR
+  useEffect(() => {
+    if (isUpcoming || (second && second.length > 0)) return;
+    let active = true;
+    const pollFull = async () => {
+      try {
+        const res = await fetch(`/api/results/date/${targetDate}`);
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const found = (data.draws || []).find((d: any) =>
+          d.draw_time?.toLowerCase().includes(slotKey.replace('pm', '')) ||
+          d.id?.toLowerCase().includes(slotKey.toLowerCase())
+        );
+        const fp = found?.parsed_data?.prizes || found?.prizes;
+        if (fp?.second_prize?.length > 0) {
+          setCurrentDraw(found);
+        }
+      } catch {}
+    };
+    const interval = setInterval(pollFull, 20000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [isUpcoming, targetDate, slotKey, second]);
+
   const whatsappMessage = `🎯 *Dear Lottery Result Today (${currentDraw?.draw_time || slotHour})*\n📅 তারিখ: ${targetDate}\n\n🏆 *১ম পুরস্কার (₹1 Crore Winner)*: *${first.series} ${first.number}*\n\n👉 সম্পূর্ণ অফিসিয়াল রেজাল্ট শিট ও সব প্রাইজ নম্বর দেখুন:\nhttps://dearresultlive.in/results/${targetDate}/${slotKey}`;
   const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`;
 

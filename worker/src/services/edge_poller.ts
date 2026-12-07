@@ -258,17 +258,17 @@ export async function pollAndIngestLiveDraw(
               if (!imgUrl) continue;
 
               // Strict Date Validation: Reject images from previous dates!
-              const matchesDateInUrl = imgUrl.includes(dateCode);
+              const matchesDateInUrl = imgUrl.includes(dateCode) || imgUrl.includes(dateStr);
               const matchesDateInBlock = b.includes(shortDate) || b.includes(dashDate) || b.includes(dotDate);
               if (!matchesDateInUrl && !matchesDateInBlock) {
                 continue; // Belongs to previous day's draw
               }
 
               const isWrongSlot = 
-                (slot === '1PM' && (imgUrl.includes('/DN') || imgUrl.includes('/EN') || imgUrl.includes('6pm') || imgUrl.includes('8pm'))) ||
-                (slot === '6PM' && (imgUrl.includes('/MN') || imgUrl.includes('/EN') || imgUrl.includes('1pm') || imgUrl.includes('8pm'))) ||
-                (slot === '8PM' && (imgUrl.includes('/MN') || imgUrl.includes('/DN') || imgUrl.includes('1pm') || imgUrl.includes('6pm')));
-              if (isWrongSlot || imgUrl.includes('WA00') || imgUrl.includes('logo')) {
+                (slot === '1PM' && (/\/(?:DN|EN)/i.test(imgUrl) || /-(?:6pm|8pm)-/i.test(imgUrl))) ||
+                (slot === '6PM' && (/\/(?:MN|EN)/i.test(imgUrl) || /-(?:1pm|8pm)-/i.test(imgUrl))) ||
+                (slot === '8PM' && (/\/(?:MN|DN)/i.test(imgUrl) || /-(?:1pm|6pm)-/i.test(imgUrl)));
+              if (isWrongSlot || imgUrl.includes('logo') || imgUrl.includes('-480x360')) {
                 continue;
               }
               const nameMatch = b.match(/Dear\s*<strong>(.*?)<\/strong>/i) || b.match(/Dear\s*([a-zA-Z]+)\s*Weekly/i);
@@ -292,7 +292,7 @@ export async function pollAndIngestLiveDraw(
     // Check nagalandlotterysambad.com (Independent fast mirror ~8-12 min)
     checkNagalandLotterySambad(dateStr, slot),
 
-    // Check lottery.sambad.com directly
+    // Check lottery.sambad.com directly (Modern .rcard + #jx-pd rfHash, and legacy var datesCards)
     (async () => {
       try {
         const res = await fetch('https://lottery.sambad.com/', {
@@ -303,11 +303,42 @@ export async function pollAndIngestLiveDraw(
         });
         if (res.ok) {
           const html = await res.text();
+          let rfHash = '';
+          const jxMatch = html.match(/<script[^>]*id=["']jx-pd["'][^>]*>([\s\S]*?)<\/script>/i);
+          if (jxMatch) {
+            try {
+              const jx = JSON.parse(jxMatch[1]);
+              rfHash = jx?.rfHash?.[dateKey]?.[slotKey] || '';
+            } catch {}
+          }
+          const suffix = rfHash ? `-${rfHash}` : '';
+
+          const rcardRegex = new RegExp(
+            `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-slot=["']${slotKey}["'][^>]*data-date=["']${dateKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
+            'i'
+          );
+          const rm = html.match(rcardRegex);
+          if (rm && /^\d{5}$/.test(rm[2].trim())) {
+            return {
+              slotkey: slotKey,
+              num: `${rm[1].trim().toUpperCase()} ${rm[2].trim()}`,
+              imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}${suffix}.jpg`,
+              pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}${suffix}.pdf`
+            };
+          }
+
           const match = html.match(/var\s+datesCards\s*=\s*(\{[\s\S]*?\});/);
           if (match) {
             const datesCards = JSON.parse(match[1]);
             const cards = datesCards[dateKey] || [];
-            return cards.find((c: any) => c.slotkey && c.slotkey.toLowerCase() === slotKey);
+            const found = cards.find((c: any) => c.slotkey && c.slotkey.toLowerCase() === slotKey);
+            if (found) {
+              return {
+                ...found,
+                imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}${suffix}.jpg`,
+                pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}${suffix}.pdf`
+              };
+            }
           }
         }
       } catch (err: any) {
@@ -367,8 +398,8 @@ export async function pollAndIngestLiveDraw(
   let number = '';
   let drawName = nagalandResult?.drawName || `DEAR ${slot}`;
   let drawNumber = '50';
-  let imageUrl = nagalandResult?.imageUrl || `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`;
-  let pdfUrl = `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`;
+  let imageUrl = nagalandResult?.imageUrl || card?.imageUrl || `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`;
+  let pdfUrl = card?.pdfUrl || `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`;
 
   if (card && card.num && card.num.trim()) {
     const parts = card.num.trim().split(/\s+/);

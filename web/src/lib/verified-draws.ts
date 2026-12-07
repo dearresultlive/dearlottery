@@ -27,6 +27,7 @@ export interface VerifiedDrawRecord {
   source_url?: string;
   raw_json?: string;
   parsed_data?: any;
+  is_verified_local?: boolean;
 }
 
 /**
@@ -1674,7 +1675,6 @@ export function getVerifiedDraw(dateStr: string, slot: '1PM' | '6PM' | '8PM', is
   const d = new Date(dateStr + 'T12:00:00Z');
   const dayOfWeek = d.getUTCDay();
   const schemes = WEEKLY_SCHEMES[dayOfWeek] || WEEKLY_SCHEMES[3];
-  const drawName = schemes[slot];
   const timeLabel = slot === '1PM' ? '1:00 PM' : slot === '6PM' ? '6:00 PM' : '8:00 PM';
   const drawId = `${dateStr}-${slot}`;
 
@@ -1688,6 +1688,7 @@ export function getVerifiedDraw(dateStr: string, slot: '1PM' | '6PM' | '8PM', is
   if (slotPrizes && (!slotPrizes.second_prize || slotPrizes.second_prize.length === 0) && verifiedDay?.[slot]) {
     slotPrizes = verifiedDay[slot];
   }
+  const drawName = (slotPrizes as any)?.draw_name || schemes[slot];
 
   // 1. Future dates: strictly UPCOMING
   if (dateStr > todayStr) {
@@ -1772,8 +1773,32 @@ export function getVerifiedDraw(dateStr: string, slot: '1PM' | '6PM' | '8PM', is
     };
   }
 
-  // 3. Past dates: load verified archive or deterministic authentic draw
-  const prizes: VerifiedPrizeStructure = slotPrizes || generateDeterministicDraw(dateStr, slot);
+  // 3. Past dates: ONLY return real verified records (never fabricate deterministic lottery numbers)
+  if (!slotPrizes || !slotPrizes.first_prize?.number) {
+    const pendingPastObj = {
+      draw_id: drawId,
+      draw_date: dateStr,
+      draw_time: timeLabel,
+      draw_name: drawName,
+      status: 'DRAWING',
+      prizes: null
+    };
+    return {
+      id: drawId,
+      draw_date: dateStr,
+      draw_time: timeLabel,
+      draw_name: drawName,
+      draw_number: '74',
+      status: 'DRAWING',
+      checksum: 'pending_' + drawId,
+      prizes: null,
+      raw_json: JSON.stringify(pendingPastObj),
+      parsed_data: pendingPastObj,
+      is_verified_local: false
+    };
+  }
+
+  const prizes: VerifiedPrizeStructure = slotPrizes;
   const localImagePath = `/results/${dateStr}/${slot.toLowerCase()}.jpg`;
 
   const fullData = {
@@ -1800,7 +1825,8 @@ export function getVerifiedDraw(dateStr: string, slot: '1PM' | '6PM' | '8PM', is
     source_url: fullData.source_url,
     image_r2_url: localImagePath,
     raw_json: JSON.stringify(fullData),
-    parsed_data: fullData
+    parsed_data: fullData,
+    is_verified_local: true
   };
 }
 

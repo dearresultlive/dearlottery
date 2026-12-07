@@ -426,9 +426,10 @@ export default function LiveResultsTabs({
     ? getSlotStatus(todayStr, activeSlot, hasPrizes)
     : (hasPrizes ? 'RESULT_OUT' : (isSyncing ? 'DRAWING' : 'RESULT_OUT'));
 
-  // Autonomous live polling when active slot is in DRAWING or upcoming active drawing window
+  // Autonomous live polling when active slot is DRAWING, upcoming in active window, or awaiting 2nd-5th prize OCR completion
+  const isWaitingForFullPrizes = Boolean(isToday && hasPrizes && (prizesData.second_prize?.length || 0) === 0);
   useEffect(() => {
-    const shouldPoll = activeStatus === 'DRAWING' || (isToday && !hasPrizes && activeSlot === getSmartTodaySlot());
+    const shouldPoll = activeStatus === 'DRAWING' || (isToday && !hasPrizes && activeSlot === getSmartTodaySlot()) || isWaitingForFullPrizes;
     if (!shouldPoll) return;
 
     let isPolling = true;
@@ -463,14 +464,16 @@ export default function LiveResultsTabs({
       }
     };
 
-    pollLiveResult();
-    const interval = setInterval(pollLiveResult, 10000);
+    if (!isWaitingForFullPrizes) {
+      pollLiveResult();
+    }
+    const interval = setInterval(pollLiveResult, isWaitingForFullPrizes ? 20000 : 10000);
 
     return () => {
       isPolling = false;
       clearInterval(interval);
     };
-  }, [activeStatus, activeSlot, activeDateStr]);
+  }, [activeStatus, activeSlot, activeDateStr, isToday, hasPrizes, isWaitingForFullPrizes]);
 
   const declaredPrizes: PrizeData = hasPrizes ? prizesData : {};
   const firstPrize = declaredPrizes.first_prize || { series: '', number: '' };
@@ -997,14 +1000,17 @@ export default function LiveResultsTabs({
                 loading="eager"
                 onError={(e) => {
                   const img = e.target as HTMLImageElement;
+                  const directRemoteSrc = currentDraw?.source_url && currentDraw.source_url.startsWith('http') && !currentDraw.source_url.includes('lottery.sambad.com')
+                    ? currentDraw.source_url
+                    : '';
                   if (img.src.includes('.avif') || img.src.includes('.webp')) {
                     img.src = directStaticUrl;
-                  } else if (!img.src.includes('lottery.sambad.com') && !img.src.includes('nagalandlotteryresults.com') && !img.src.includes('/api/sheet-image')) {
-                    img.src = sambadDirectUrl;
-                  } else if (img.src.includes('lottery.sambad.com')) {
-                    img.src = nagalandDirectUrl;
-                  } else if (img.src.includes('nagalandlotteryresults.com')) {
+                  } else if (!img.src.includes('/api/sheet-image') && !img.src.includes('gazette-sheet.svg')) {
                     img.src = proxySheetUrl;
+                  } else if (directRemoteSrc && !img.src.includes(directRemoteSrc)) {
+                    img.src = directRemoteSrc;
+                  } else if (!img.src.includes('gazette-sheet.svg')) {
+                    img.src = sheetSvgUrl;
                   }
                 }}
               />

@@ -610,20 +610,73 @@ const handleSheetImage = async (c: any) => {
     // Continue if cache match fails
   }
 
+  // Priority 0: Check D1 stored source_url first (exact Nagaland CDN or hashed Sambad URL saved by poller)
+  try {
+    const drawId = `${dateStr}-${slotKey.toUpperCase()}`;
+    const draw = await getDrawById(c.env.DB, drawId);
+    if (draw?.raw_json) {
+      const parsed = JSON.parse(draw.raw_json);
+      const altUrl = parsed.source_url || parsed.image_r2_url;
+      if (altUrl && typeof altUrl === 'string' && altUrl.startsWith('http') && !altUrl.includes('/api/sheet-image')) {
+        const altRes = await fetch(altUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Referer': altUrl.includes('lottery.sambad.com') ? 'https://lottery.sambad.com/' : 'https://www.nagalandlotteryresults.com/'
+          },
+          signal: AbortSignal.timeout(5500)
+        });
+        if (altRes.ok) {
+          const contentType = altRes.headers.get('content-type') || 'image/jpeg';
+          if (contentType.startsWith('image/')) {
+            const altBytes = await altRes.arrayBuffer();
+            const headers = new Headers({
+              'Content-Type': contentType,
+              'Content-Length': String(altBytes.byteLength),
+              'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000',
+              'Access-Control-Allow-Origin': '*',
+              'X-Proxy-Source': 'D1-Stored-Origin'
+            });
+            const altResponse = new Response(altBytes, { status: 200, headers });
+            if (c.executionCtx) {
+              c.executionCtx.waitUntil(cache.put(cacheKey, altResponse.clone()));
+            }
+            return altResponse;
+          }
+        }
+      }
+    }
+  } catch (d1Err) {}
+
   const prefix = slotKey.includes('6') ? 'DN' : slotKey.includes('8') ? 'EN' : 'MN';
   const nagalandUrl1 = `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_1.jpeg`;
   const nagalandUrl2 = `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_${slotKey.replace('pm', '')}.jpeg`;
 
-  // Upstream Candidate Waterfall:
-  // 0. Official Nagaland State Gazette JPEG (Primary, fast)
-  // 1. High-Res Desktop Gazette JPEG (1202x1650, sharp legibility)
-  // 2. Mobile Gazette WebP
-  const candidateUrls = [
+  const candidateUrls: string[] = [];
+  try {
+    const sRes = await fetch('https://lottery.sambad.com/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(3000)
+    });
+    if (sRes.ok) {
+      const sHtml = await sRes.text();
+      const jxMatch = sHtml.match(/<script[^>]*id=["']jx-pd["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (jxMatch) {
+        const jx = JSON.parse(jxMatch[1]);
+        const hash = jx?.rfHash?.[dateKey]?.[slotKey];
+        if (hash) {
+          candidateUrls.push(`https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}-${hash}.jpg`);
+          candidateUrls.push(`https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}-${hash}.webp`);
+        }
+      }
+    }
+  } catch {}
+
+  candidateUrls.push(
     nagalandUrl1,
     nagalandUrl2,
     `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`,
     `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}.webp`
-  ];
+  );
 
   for (const targetUrl of candidateUrls) {
     try {
@@ -646,7 +699,7 @@ const handleSheetImage = async (c: any) => {
           'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000',
           'Access-Control-Allow-Origin': '*',
           'X-Proxy-Cache': 'MISS',
-          'X-Proxy-Source': 'lottery.sambad.com',
+          'X-Proxy-Source': 'upstream-candidate',
           'Vary': 'Accept'
         });
 
@@ -661,39 +714,6 @@ const handleSheetImage = async (c: any) => {
     } catch (e) {
       // Continue to next candidate
     }
-  }
-
-  // Check D1 for any alternative official signed gazette image (e.g. from nagalandlotteryresults)
-  try {
-    const drawId = `${dateStr}-${slotKey.toUpperCase()}`;
-    const draw = await getDrawById(c.env.DB, drawId);
-    if (draw?.raw_json) {
-      const parsed = JSON.parse(draw.raw_json);
-      const altUrl = parsed.source_url || parsed.image_r2_url;
-      if (altUrl && typeof altUrl === 'string' && altUrl.startsWith('http') && !altUrl.includes('lottery.sambad.com') && !altUrl.includes('/api/sheet-image')) {
-        const altRes = await fetch(altUrl, {
-          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-          signal: AbortSignal.timeout(6000)
-        });
-        if (altRes.ok) {
-          const contentType = altRes.headers.get('content-type') || 'image/jpeg';
-          const altBytes = await altRes.arrayBuffer();
-          const headers = new Headers({
-            'Content-Type': contentType,
-            'Content-Length': String(altBytes.byteLength),
-            'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000',
-            'Access-Control-Allow-Origin': '*'
-          });
-          const altResponse = new Response(altBytes, { status: 200, headers });
-          if (c.executionCtx) {
-            c.executionCtx.waitUntil(cache.put(cacheKey, altResponse.clone()));
-          }
-          return altResponse;
-        }
-      }
-    }
-  } catch (d1Err) {
-    // Continue
   }
 
   // Fallback: Redirect directly to official Lottery Sambad JPEG

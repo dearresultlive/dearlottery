@@ -47,6 +47,42 @@ export interface DrawItem {
   prizes?: any;
 }
 
+function mergeSlotDraws(localDraws: DrawItem[], remoteDraws: DrawItem[]): DrawItem[] {
+  const slots: Array<'1PM' | '6PM' | '8PM'> = ['1PM', '6PM', '8PM'];
+  const merged: DrawItem[] = [];
+
+  for (const s of slots) {
+    const slotNum = s.replace('PM', '');
+    const local = localDraws.find(d => d.id?.endsWith(`-${s}`) || d.draw_time?.includes(slotNum));
+    const remote = remoteDraws.find(d => d.id?.endsWith(`-${s}`) || d.draw_time?.includes(slotNum));
+
+    const localPrizes = local?.parsed_data?.prizes || (local as any)?.prizes;
+    const remotePrizes = remote?.parsed_data?.prizes || (remote as any)?.prizes;
+
+    if (remote && remotePrizes?.first_prize?.number) {
+      if (localPrizes?.second_prize?.length > 0 && (!remotePrizes?.second_prize || remotePrizes.second_prize.length === 0)) {
+        merged.push({
+          ...remote,
+          prizes: localPrizes,
+          parsed_data: {
+            ...remote.parsed_data,
+            prizes: localPrizes
+          }
+        });
+      } else {
+        merged.push(remote);
+      }
+    } else if (local && localPrizes?.first_prize?.number) {
+      merged.push(local);
+    } else if (remote) {
+      merged.push(remote);
+    } else if (local) {
+      merged.push(local);
+    }
+  }
+  return merged;
+}
+
 /**
  * Fetch latest draws (today's 1PM, 6PM, 8PM official records)
  * Enhanced with instant upstream live edge-detection for zero-delay publishing.
@@ -55,44 +91,26 @@ export async function fetchLatestDraws(): Promise<DrawItem[]> {
   const istNow = getISTNow();
   const todayStr = getISTDateString(istNow);
 
-  // Return from local verified gazettes immediately if all 3 today draws are already declared (0 D1/Worker overhead)
+  // Return from local verified gazettes immediately ONLY if all 3 today draws are fully verified with OCR prizes
   const verifiedLocalInit = getVerifiedDrawsByDate(todayStr, istNow) as unknown as DrawItem[];
-  const declaredInitCount = (verifiedLocalInit || []).filter(d => Boolean(d.parsed_data?.prizes?.first_prize?.number || d.prizes?.first_prize?.number)).length;
-  if (declaredInitCount >= 3) {
+  const fullDeclaredInitCount = (verifiedLocalInit || []).filter(d => {
+    const p = d.parsed_data?.prizes || (d as any).prizes;
+    return Boolean(p?.first_prize?.number && p?.second_prize?.length >= 8);
+  }).length;
+  if (fullDeclaredInitCount >= 3) {
     return verifiedLocalInit;
   }
 
+  let todayRemoteDraws: DrawItem[] = [];
   try {
     const res = await fetch(`${WORKER_BASE}/api/results/latest`, {
       headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(1500)
+      signal: AbortSignal.timeout(2500)
     });
     if (res.ok) {
       const data = await res.json();
       if (data.draws && data.draws.length > 0) {
-        // Strict safety check: Worker /api/results/latest returns latest DB draws.
-        // If it is early morning before 1PM, the DB's latest draws are from yesterday.
-        // We MUST verify that returned draws actually match today's date (todayStr).
-        const todayDraws = data.draws.filter((d: any) => d.draw_date === todayStr);
-        if (todayDraws.length > 0) {
-          const verifiedLocal = getVerifiedDrawsByDate(todayStr, istNow) as unknown as DrawItem[];
-          return todayDraws.map((d: any) => {
-            const verified = verifiedLocal.find(v => v.id === d.id);
-            const workerPrizes = d.parsed_data?.prizes || d.prizes;
-            const verifiedPrizes = verified?.parsed_data?.prizes || verified?.prizes;
-            if (verifiedPrizes?.second_prize?.length > 0 && (!workerPrizes?.second_prize || workerPrizes.second_prize.length === 0)) {
-              return {
-                ...d,
-                prizes: verifiedPrizes,
-                parsed_data: {
-                  ...d.parsed_data,
-                  prizes: verifiedPrizes
-                }
-              };
-            }
-            return d;
-          });
-        }
+        todayRemoteDraws = data.draws.filter((d: any) => d.draw_date === todayStr);
       }
     }
   } catch (e) {
@@ -100,9 +118,9 @@ export async function fetchLatestDraws(): Promise<DrawItem[]> {
   }
 
   const currentHour = istNow.getHours();
-  let draws = getVerifiedDrawsByDate(todayStr, istNow) as unknown as DrawItem[];
+  let draws = mergeSlotDraws(verifiedLocalInit, todayRemoteDraws);
 
-  // Real-time Edge Detection for Today's Active Drawing Slots
+  // Real-time Edge Detection for ANY Today Drawing Slot past draw time missing 1st prize
   const slotsToCheck: Array<'1PM' | '6PM' | '8PM'> = [];
   if (currentHour >= 13) slotsToCheck.push('1PM');
   if (currentHour >= 18) slotsToCheck.push('6PM');
@@ -121,7 +139,7 @@ export async function fetchLatestDraws(): Promise<DrawItem[]> {
             id: `${todayStr}-${s}`,
             draw_date: todayStr,
             draw_time: s === '1PM' ? '1:00 PM' : s === '6PM' ? '6:00 PM' : '8:00 PM',
-            draw_name: `DEAR ${s}`,
+            draw_name: live.drawName || `DEAR ${s}`,
             draw_number: '50',
             status: 'DECLARED',
             checksum: `live_${todayStr}_${s}`,
@@ -132,7 +150,7 @@ export async function fetchLatestDraws(): Promise<DrawItem[]> {
               draw_id: `${todayStr}-${s}`,
               draw_date: todayStr,
               draw_time: s === '1PM' ? '1:00 PM' : s === '6PM' ? '6:00 PM' : '8:00 PM',
-              draw_name: `DEAR ${s}`,
+              draw_name: live.drawName || `DEAR ${s}`,
               status: 'DECLARED',
               prizes: live.prizes
             }
@@ -165,46 +183,76 @@ export async function fetchDrawsByDate(dateStr: string): Promise<DrawItem[]> {
     return fetchLatestDraws();
   }
 
-  // Always load verified local records from live_draws.json as reliable ground truth
+  // Load local records from live_draws.json (strictly real records, no synthetic fallback)
   const verifiedDraws = getVerifiedDrawsByDate(dateStr, istNow) as unknown as DrawItem[];
-  // If past date has all declared draws in verified local data, return immediately (0 D1/Worker overhead)
-  if (verifiedDraws && verifiedDraws.length >= 3 && verifiedDraws.every(d => Boolean(d.parsed_data?.prizes?.first_prize?.number || (d as any).prizes?.first_prize?.number))) {
+  const fullLocalCount = verifiedDraws.filter(d => {
+    const p = d.parsed_data?.prizes || (d as any).prizes;
+    return Boolean(p?.first_prize?.number && p?.second_prize?.length >= 8);
+  }).length;
+
+  // Only short-circuit Worker if ALL 3 slots for this date are already fully verified locally
+  if (fullLocalCount >= 3) {
     return verifiedDraws;
   }
 
+  let remoteDraws: DrawItem[] = [];
   try {
     const res = await fetch(`${WORKER_BASE}/api/results/date/${dateStr}`, {
       headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(1500)
+      signal: AbortSignal.timeout(3000)
     });
     if (res.ok) {
       const data = await res.json();
       if (data.draws && data.draws.length > 0) {
-        // Merge worker draws with local verified records so full OCR prizes from live_draws.json are never overridden by empty arrays from worker edge cache
-        return data.draws.map((d: any) => {
-          const verified = verifiedDraws.find(v => v.id === d.id);
-          const workerPrizes = d.parsed_data?.prizes || d.prizes;
-          const verifiedPrizes = verified?.parsed_data?.prizes || verified?.prizes;
-
-          if (verifiedPrizes?.second_prize?.length > 0 && (!workerPrizes?.second_prize || workerPrizes.second_prize.length === 0)) {
-            return {
-              ...d,
-              prizes: verifiedPrizes,
-              parsed_data: {
-                ...d.parsed_data,
-                prizes: verifiedPrizes
-              }
-            };
-          }
-          return d;
-        });
+        remoteDraws = data.draws;
       }
     }
   } catch (e) {
-    // Fallback
+    // Fallback to local / upstream
   }
 
-  return verifiedDraws;
+  const merged = mergeSlotDraws(verifiedDraws, remoteDraws);
+
+  // Last-resort upstream lookup for recent past dates (e.g. yesterday if D1 hasn't synced a slot)
+  const diffDays = Math.floor((new Date(todayStr).getTime() - new Date(dateStr).getTime()) / 86400000);
+  if (diffDays >= 1 && diffDays <= 7) {
+    for (const s of ['1PM', '6PM', '8PM'] as const) {
+      const idx = merged.findIndex(d => d.id === `${dateStr}-${s}` || d.draw_time?.includes(s.replace('PM', '')));
+      const existing = idx >= 0 ? merged[idx] : null;
+      const hasFirst = Boolean(existing?.parsed_data?.prizes?.first_prize?.number || (existing as any)?.prizes?.first_prize?.number);
+      if (!hasFirst) {
+        try {
+          const live = await checkAndFetchLiveSlot(dateStr, s, istNow);
+          if (live.status === 'RESULT_OUT' && live.first_prize?.number) {
+            const resolved: DrawItem = {
+              id: `${dateStr}-${s}`,
+              draw_date: dateStr,
+              draw_time: s === '1PM' ? '1:00 PM' : s === '6PM' ? '6:00 PM' : '8:00 PM',
+              draw_name: live.drawName || `DEAR ${s}`,
+              draw_number: '50',
+              status: 'DECLARED',
+              checksum: `live_${dateStr}_${s}`,
+              source_url: live.imageUrl || `/results/${dateStr}/${s.toLowerCase()}.jpg`,
+              raw_json: JSON.stringify(live.prizes),
+              prizes: live.prizes,
+              parsed_data: {
+                draw_id: `${dateStr}-${s}`,
+                draw_date: dateStr,
+                draw_time: s === '1PM' ? '1:00 PM' : s === '6PM' ? '6:00 PM' : '8:00 PM',
+                draw_name: live.drawName || `DEAR ${s}`,
+                status: 'DECLARED',
+                prizes: live.prizes
+              }
+            };
+            if (idx >= 0) merged[idx] = resolved;
+            else merged.push(resolved);
+          }
+        } catch {}
+      }
+    }
+  }
+
+  return merged;
 }
 
 /**

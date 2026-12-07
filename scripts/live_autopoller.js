@@ -43,9 +43,10 @@ function getISTDateString(d = getISTDate()) {
 }
 
 function getPendingSlots(istDate = getISTDate(), dateStr = getISTDateString(istDate)) {
+  const isPastDate = dateStr < getISTDateString(istDate);
   const h = istDate.getHours();
   const m = istDate.getMinutes();
-  const totalMin = h * 60 + m;
+  const totalMin = isPastDate ? 1500 : (h * 60 + m);
 
   const db = loadLiveDraws();
   const dayDb = db[dateStr] || {};
@@ -107,13 +108,32 @@ function saveLiveDraws(data) {
   }
 }
 
+let sharedOcrWorker = null;
+async function getOcrWorker() {
+  if (!sharedOcrWorker) {
+    sharedOcrWorker = await createWorker('eng');
+  }
+  return sharedOcrWorker;
+}
+async function terminateOcrWorker() {
+  if (sharedOcrWorker) {
+    try {
+      await sharedOcrWorker.terminate();
+    } catch {}
+    sharedOcrWorker = null;
+  }
+}
+
 /**
- * 1. Check Lottery Sambad for published status and first prize
+ * 1. Check Lottery Sambad (and mirror fallbacks) for published status and first prize
  */
 async function checkLotterySambad(dateStr, slot) {
   const [year, month, day] = dateStr.split('-');
   const dateKey = `${day}-${month}-${year}`;
+  const dotDate = `${day}.${month}.${year}`;
+  const dashDate = `${day}-${month}-${year}`;
   const slotKey = slot.toLowerCase();
+  const slotText = slot === '1PM' ? '1 PM' : slot === '6PM' ? '6 PM' : '8 PM';
 
   try {
     const res = await fetch('https://lottery.sambad.com/', {
@@ -122,36 +142,105 @@ async function checkLotterySambad(dateStr, slot) {
       },
       signal: AbortSignal.timeout(8000)
     });
-    if (!res.ok) return null;
-    const html = await res.text();
+    if (res.ok) {
+      const html = await res.text();
+      let rfHash = '';
+      const jxMatch = html.match(/<script[^>]*id=["']jx-pd["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (jxMatch) {
+        try {
+          const jx = JSON.parse(jxMatch[1]);
+          rfHash = jx?.rfHash?.[dateKey]?.[slotKey] || '';
+        } catch {}
+      }
+      const hashSuffix = rfHash ? `-${rfHash}` : '';
 
-    const match = html.match(/var\s+datesCards\s*=\s*(\{[\s\S]*?\});/);
-    if (!match) return null;
+      // 1a. Modern .rcard format
+      const rcardRegex = new RegExp(
+        `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-slot=["']${slotKey}["'][^>]*data-date=["']${dateKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
+        'i'
+      );
+      const altRcardRegex = new RegExp(
+        `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-date=["']${dateKey}["'][^>]*data-slot=["']${slotKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
+        'i'
+      );
+      const rm = html.match(rcardRegex) || html.match(altRcardRegex);
+      if (rm) {
+        const series = rm[1].trim().toUpperCase();
+        const number = rm[2].trim();
+        if (/^\d{5}$/.test(number)) {
+          return {
+            declared: true,
+            series,
+            number,
+            drawName: `DEAR ${slot}`,
+            drawNumber: '50',
+            imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.jpg`,
+            avifUrl: `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.avif`,
+            webpUrl: `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.webp`,
+            pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.pdf`
+          };
+        }
+      }
 
-    const datesCards = JSON.parse(match[1]);
-    const cards = datesCards[dateKey] || [];
-    const card = cards.find(c => c.slotkey.toLowerCase() === slotKey);
-
-    if (card) {
-      const parts = card.num.trim().split(/\s+/);
-      return {
-        declared: true,
-        series: parts.length > 1 ? parts[0].toUpperCase() : '',
-        number: parts.length > 1 ? parts[1] : parts[0],
-        drawName: card.name ? `DEAR ${card.name.toUpperCase()}` : `DEAR ${slot}`,
-        drawNumber: card.drawno || '50',
-        imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`,
-        pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`
-      };
+      // 1b. Legacy var datesCards fallback
+      const match = html.match(/var\s+datesCards\s*=\s*(\{[\s\S]*?\});/);
+      if (match) {
+        const datesCards = JSON.parse(match[1]);
+        const cards = datesCards[dateKey] || [];
+        const card = cards.find(c => c.slotkey.toLowerCase() === slotKey);
+        if (card) {
+          const parts = card.num.trim().split(/\s+/);
+          return {
+            declared: true,
+            series: parts.length > 1 ? parts[0].toUpperCase() : '',
+            number: parts.length > 1 ? parts[1] : parts[0],
+            drawName: card.name ? `DEAR ${card.name.toUpperCase()}` : `DEAR ${slot}`,
+            drawNumber: card.drawno || '50',
+            imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.jpg`,
+            avifUrl: `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.avif`,
+            webpUrl: `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.webp`,
+            pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}${hashSuffix}.pdf`
+          };
+        }
+      }
     }
   } catch (e) {
     // Sambad request failed or timeout
   }
+
+  // 1c. Mirror fallback for today's 1st prize (sambadlottery.com)
+  try {
+    const res = await fetch('https://sambadlottery.com/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
+      const desc = descMatch ? descMatch[1] : '';
+      if (desc.includes(dotDate) || desc.includes(dashDate) || html.includes(dotDate) || html.includes(dashDate)) {
+        const reg = new RegExp(slotText + '[:\\s·\\-]+([0-9]{1,2}[A-Z])\\s+([0-9]{5})', 'i');
+        const m = desc.match(reg);
+        if (m) {
+          return {
+            declared: true,
+            series: m[1].toUpperCase(),
+            number: m[2],
+            drawName: `DEAR ${slot}`,
+            drawNumber: '50',
+            imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`,
+            pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`
+          };
+        }
+      }
+    }
+  } catch (e) {}
+
   return null;
 }
 
 /**
- * 2. Check Nagaland Lottery Results for published gazette image
+ * 2. Check Nagaland Lottery Results (homepage & historical date archives) for published gazette image
  */
 async function checkNagalandLotteryResults(dateStr, slot) {
   const [year, month, day] = dateStr.split('-');
@@ -162,36 +251,42 @@ async function checkNagalandLotteryResults(dateStr, slot) {
   const slotText = slot === '1PM' ? '1 PM' : slot === '6PM' ? '6 PM' : '8 PM';
   const slotAnchor = slot === '1PM' ? 'dear1pm' : slot === '6PM' ? 'dear6pm' : 'dear8pm';
 
-  try {
-    const res = await fetch('https://www.nagalandlotteryresults.com/', {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-      },
-      signal: AbortSignal.timeout(8000)
-    });
-    if (!res.ok) return null;
-    const html = await res.text();
+  const todayStr = getISTDateString();
+  const urlsToTry = ['https://www.nagalandlotteryresults.com/'];
+  if (dateStr <= todayStr) {
+    urlsToTry.push(`https://www.nagalandlotteryresults.com/nagaland-state-lottery-result-${day}-${month}-${year}/`);
+  }
 
-    // Find dls-update block with dls-success for this slot
-    const blocks = html.match(/<div class=['"]dls-update[\s\S]*?<\/div>\s*<\/div>/gi) || [];
-    for (const b of blocks) {
-      if (b.includes('dls-success') && (b.includes(slotAnchor) || b.includes(slotText))) {
+  for (const pageUrl of urlsToTry) {
+    try {
+      const res = await fetch(pageUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        },
+        signal: AbortSignal.timeout(8000)
+      });
+      if (!res.ok) continue;
+      const html = await res.text();
+
+      const blocks = html.match(/<div class=['"]dls-update[\s\S]*?<\/div>\s*<\/div>/gi) || [];
+      for (const b of blocks) {
+        if (b.includes('dls-success') && (b.includes(slotAnchor) || b.includes(slotText))) {
           const imgMatch = b.match(/<img[^>]+src=['"]([^'"]+)['"]/i);
           const imgUrl = imgMatch ? imgMatch[1] : null;
           if (!imgUrl) continue;
 
           // Strict Date Validation: Reject images from previous dates!
-          const matchesDateInUrl = imgUrl.includes(dateCode);
+          const matchesDateInUrl = imgUrl.includes(dateCode) || imgUrl.includes(dateStr);
           const matchesDateInBlock = b.includes(shortDate) || b.includes(dashDate) || b.includes(dotDate);
           if (!matchesDateInUrl && !matchesDateInBlock) {
-            continue; // Belongs to previous day's draw
+            continue;
           }
 
-          const isWrongSlot = 
-            (slot === '1PM' && (imgUrl.includes('/DN') || imgUrl.includes('/EN') || imgUrl.includes('6pm') || imgUrl.includes('8pm'))) ||
-            (slot === '6PM' && (imgUrl.includes('/MN') || imgUrl.includes('/EN') || imgUrl.includes('1pm') || imgUrl.includes('8pm'))) ||
-            (slot === '8PM' && (imgUrl.includes('/MN') || imgUrl.includes('/DN') || imgUrl.includes('1pm') || imgUrl.includes('6pm')));
-          if (isWrongSlot || imgUrl.includes('logo')) {
+          const isWrongSlot =
+            (slot === '1PM' && (/\/(?:DN|EN)/i.test(imgUrl) || /-(?:6pm|8pm)-/i.test(imgUrl))) ||
+            (slot === '6PM' && (/\/(?:MN|EN)/i.test(imgUrl) || /-(?:1pm|8pm)-/i.test(imgUrl))) ||
+            (slot === '8PM' && (/\/(?:MN|DN)/i.test(imgUrl) || /-(?:1pm|6pm)-/i.test(imgUrl)));
+          if (isWrongSlot || imgUrl.includes('logo') || imgUrl.includes('-480x360')) {
             continue;
           }
           const nameMatch = b.match(/Dear\s*<strong>(.*?)<\/strong>/i) || b.match(/Dear\s*([a-zA-Z]+)\s*Weekly/i);
@@ -200,9 +295,10 @@ async function checkNagalandLotteryResults(dateStr, slot) {
             imageUrl: imgUrl,
             drawName: nameMatch ? `DEAR ${nameMatch[1].toUpperCase()}` : `DEAR ${slot}`
           };
+        }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   // Direct URL fallback if homepage parsing fails
   try {
@@ -237,44 +333,105 @@ async function downloadBuffer(url, retries = 2) {
   }
 }
 
+function cleanLineForTokens(line) {
+  return line
+    .replace(/\b\d{1,5}\s*\/[-=]*/g, ' ')
+    .replace(/\b\d{2}[\/.\-]\d{2}[\/.\-]\d{2,4}\b/g, ' ')
+    .replace(/(?:BUMPER|X-MAS|PUJA|DIWALI|DRAW\s*ON)[^\n]*?\b202\d\b/gi, ' ');
+}
+
 /**
- * Parse OCR lines into structured prize distribution
+ * Parse OCR lines into structured prize distribution (with header/banner/money filtering)
  */
 function parseOcrLines(lines, slot, dateStr, sambadFirstPrize) {
-  let firstPrize = sambadFirstPrize || { series: '', number: '' };
+  let firstPrize = (sambadFirstPrize && sambadFirstPrize.number) ? { ...sambadFirstPrize } : { series: '', number: '' };
 
   if (!firstPrize.number) {
-    for (let i = 0; i < Math.min(15, lines.length); i++) {
+    for (let i = 0; i < Math.min(18, lines.length); i++) {
       const m = lines[i].match(/\b([0-9]{1,2}\s*[A-Z]{1,2})\s+([0-9\s]{5,7})\b/i);
       if (m) {
-        firstPrize = {
-          series: m[1].replace(/\s+/g, '').toUpperCase(),
-          number: m[2].replace(/\D/g, '')
-        };
-        break;
+        const cleanNum = m[2].replace(/\D/g, '');
+        if (/^\d{5}$/.test(cleanNum)) {
+          firstPrize = {
+            series: m[1].replace(/\s+/g, '').toUpperCase(),
+            number: cleanNum
+          };
+          break;
+        }
       }
     }
   }
 
   const consLast4 = firstPrize.number ? firstPrize.number.slice(-4) : '';
+  const fifthStartLine = lines.findIndex(l => /(?:[5sS]th|Fifth|120\s*\/)/i.test(l));
+  const upperLines = fifthStartLine !== -1 ? lines.slice(0, fifthStartLine) : lines;
+  const lowerLines = fifthStartLine !== -1 ? lines.slice(fifthStartLine) : [];
 
-  // Identify 5th Prize start boundary
-  let fifthStartLine = lines.findIndex(l => /(?:[5sS]th|Fifth|120\s*\/)/i.test(l));
-  const beforeFifth = fifthStartLine !== -1 ? lines.slice(0, fifthStartLine).join(' ') : lines.join(' ');
-  const afterFifth = fifthStartLine !== -1 ? lines.slice(fifthStartLine).join(' ') : '';
+  const consIdx = upperLines.findIndex(l => /Cons\.?\s*Prize|Remaining\s*Serial|1000\s*\/-/i.test(l));
+  const scan2ndStart = consIdx !== -1 ? consIdx + 1 : 0;
 
-  // 2nd Prize: 10 five-digit numbers occurring before 5th prize, excluding 1st prize number
-  const m5 = beforeFifth.match(/\b\d{5}\b/g) || [];
-  const secondPrize = [...new Set(m5.filter(n => n !== firstPrize.number))].slice(0, 10);
+  // 2nd Prize: collect first 10 distinct 5-digit numbers after header/consolation
+  const secondPrize = [];
+  const secondSet = new Set();
+  let last2ndIdx = consIdx;
+  for (let i = scan2ndStart; i < upperLines.length; i++) {
+    if (/\b3rd\b|450\s*\//i.test(upperLines[i]) && secondPrize.length > 0) break;
+    const nums5 = cleanLineForTokens(upperLines[i]).match(/\b\d{5}\b/g) || [];
+    let addedOnLine = false;
+    for (const n of nums5) {
+      if (n !== firstPrize.number && !secondSet.has(n)) {
+        secondSet.add(n);
+        secondPrize.push(n);
+        addedOnLine = true;
+        if (secondPrize.length >= 10) break;
+      }
+    }
+    if (addedOnLine) last2ndIdx = i;
+    if (secondPrize.length >= 10) break;
+  }
 
-  // 3rd & 4th Prize: 4-digit numbers before 5th prize, excluding consolation last 4 digits
-  const m4Before = beforeFifth.match(/\b\d{4}\b/g) || [];
-  const mid4 = [...new Set(m4Before.filter(n => n !== consLast4))];
-  const thirdPrize = mid4.slice(0, 10);
-  const fourthPrize = mid4.slice(10, 20);
+  // Locate 3rd & 4th prize block strictly BEFORE any mid-sheet ad banner!
+  const adStart = upperLines.findIndex(
+    (l, i) => i > last2ndIdx && /PUNJAB\s*STATE|DIWALI\s*BUMPER|X-MAS\s*BUMPER|PUJA\s*BUMPER|MONTHLY\s*LOTTERY|GUARANTEED|SOLD\s*TICKETS|Directorate|CROREPAT/i.test(l)
+  );
+  const preAdUpper = adStart !== -1 ? upperLines.slice(0, adStart) : upperLines;
+  let thirdStart = preAdUpper.findIndex((l, i) => i > last2ndIdx && /\b3rd\b|450\s*\//i.test(l));
+  if (thirdStart === -1) {
+    thirdStart = Math.max(0, last2ndIdx + 1);
+  }
+  const prize3And4Lines = preAdUpper
+    .slice(thirdStart)
+    .filter(l => !/Cons\.?\s*Prize|Sold\s*by|Remaining\s*Serial|1000\s*\/-/i.test(l));
+
+  const fourthRelIdx = prize3And4Lines.findIndex(l => /\b4th\b|250\s*\//i.test(l));
+
+  let thirdPrize = [];
+  let fourthPrize = [];
+
+  if (fourthRelIdx !== -1) {
+    const raw3 = (prize3And4Lines.slice(0, fourthRelIdx).map(cleanLineForTokens).join(' ').match(/\b\d{4}\b/g) || [])
+      .filter(n => n !== consLast4);
+    const raw4 = (prize3And4Lines.slice(fourthRelIdx).map(cleanLineForTokens).join(' ').match(/\b\d{4}\b/g) || [])
+      .filter(n => n !== consLast4);
+    thirdPrize = [...new Set(raw3)].slice(0, 10);
+    fourthPrize = [...new Set(raw4)].slice(0, 10);
+  } else {
+    const m4Upper = (prize3And4Lines.map(cleanLineForTokens).join(' ').match(/\b\d{4}\b/g) || [])
+      .filter(n => n !== consLast4);
+    const mid4 = [...new Set(m4Upper)];
+    let splitAt = 10;
+    for (let i = 1; i < mid4.length; i++) {
+      if (parseInt(mid4[i], 10) < parseInt(mid4[i - 1], 10) && i >= 5 && i <= 11) {
+        splitAt = i;
+        break;
+      }
+    }
+    thirdPrize = mid4.slice(0, splitAt).slice(0, 10);
+    fourthPrize = mid4.slice(splitAt, splitAt + 10);
+  }
 
   // 5th Prize: 100 four-digit numbers following 5th Prize header
-  const m4After = afterFifth.match(/\b\d{4}\b/g) || [];
+  const m4After = lowerLines.map(cleanLineForTokens).join(' ').match(/\b\d{4}\b/g) || [];
   const fifthPrize = [...new Set(m4After)].slice(0, 100);
 
   return {
@@ -520,8 +677,8 @@ async function processSlot(dateStr, slot) {
   const [imYear, imMonth, imDay] = dateStr.split('-');
   const imDateKey = `${imDay}-${imMonth}-${imYear}`;
   const imSlotKey = slot.toLowerCase();
-  const sambadAvifUrl = `https://lottery.sambad.com/images/mobile/lottery-sambad-${imSlotKey}-${imDateKey}.avif`;
-  const sambadWebpUrl = `https://lottery.sambad.com/images/mobile/lottery-sambad-${imSlotKey}-${imDateKey}.webp`;
+  const sambadAvifUrl = sambadRes?.avifUrl || `https://lottery.sambad.com/images/mobile/lottery-sambad-${imSlotKey}-${imDateKey}.avif`;
+  const sambadWebpUrl = sambadRes?.webpUrl || `https://lottery.sambad.com/images/mobile/lottery-sambad-${imSlotKey}-${imDateKey}.webp`;
 
   let avifSaved = false;
   let webpSaved = false;
@@ -567,7 +724,8 @@ async function processSlot(dateStr, slot) {
       console.warn('[Poller] Failed to generate modern responsive images with sharp:', err.message);
     }
   }
-  
+
+  const resolvedDrawName = sambadRes?.drawName || nagalandRes?.drawName || edgeDraw?.draw_name || dayDb[slot]?.draw_name || `DEAR ${slot}`;
 
   let sambadFirstPrize = null;
   if (sambadRes && sambadRes.number) {
@@ -577,7 +735,7 @@ async function processSlot(dateStr, slot) {
   }
 
   if (sambadFirstPrize) {
-    // so users and Cloudflare see the ₹1 Crore winner instantly without waiting for OCR!
+    // FAST-RELEASE STAGE 1: Publish 1st Prize immediately so users see ₹1 Crore winner without waiting for OCR!
     if (!dayDb[slot]?.first_prize?.number) {
       console.log(`[Poller] ⚡ FAST RELEASE: Ingesting 1st Prize ${sambadFirstPrize.series} ${sambadFirstPrize.number} immediately!`);
       if (!db[dateStr]) db[dateStr] = {};
@@ -588,7 +746,7 @@ async function processSlot(dateStr, slot) {
         third_prize: dayDb[slot]?.third_prize || [],
         fourth_prize: dayDb[slot]?.fourth_prize || [],
         fifth_prize: dayDb[slot]?.fifth_prize || [],
-        draw_name: sambadRes.drawName || `DEAR ${slot}`,
+        draw_name: resolvedDrawName,
         telegram_sent: alreadyTelegrammed
       };
       saveLiveDraws(db);
@@ -613,13 +771,6 @@ async function processSlot(dateStr, slot) {
         }
       } else {
         console.log(`[Poller] Telegram already sent for ${dateStr} [${slot}]. Skipping duplicate Fast-Release broadcast.`);
-      }
-
-      // Trigger instant OneSignal push for 1st Prize
-      try {
-        // OneSignal push omitted
-      } catch (pushErr) {
-        console.warn('[Poller] Fast-release push warning:', pushErr.message);
       }
 
       // Ping Search Engines immediately for 1st Prize
@@ -651,9 +802,8 @@ async function processSlot(dateStr, slot) {
         console.warn('[Poller] sharp preprocessing fallback to raw path:', sharpErr.message);
       }
 
-      const worker = await createWorker('eng');
+      const worker = await getOcrWorker();
       const ret = await worker.recognize(ocrInput);
-      await worker.terminate();
 
       const lines = ret.data.text.split('\n');
       prizeData = parseOcrLines(lines, slot, dateStr, sambadFirstPrize);
@@ -680,26 +830,26 @@ async function processSlot(dateStr, slot) {
   }
 
   if (prizeData) {
-    if ((!prizeData.second_prize || prizeData.second_prize.length === 0) && dayDb[slot]?.second_prize?.length) {
+    if ((!prizeData.second_prize || prizeData.second_prize.length < 8) && dayDb[slot]?.second_prize?.length) {
       prizeData.second_prize = dayDb[slot].second_prize;
     }
-    if ((!prizeData.third_prize || prizeData.third_prize.length === 0) && dayDb[slot]?.third_prize?.length) {
+    if ((!prizeData.third_prize || prizeData.third_prize.length < 5) && dayDb[slot]?.third_prize?.length) {
       prizeData.third_prize = dayDb[slot].third_prize;
     }
-    if ((!prizeData.fourth_prize || prizeData.fourth_prize.length === 0) && dayDb[slot]?.fourth_prize?.length) {
+    if ((!prizeData.fourth_prize || prizeData.fourth_prize.length < 5) && dayDb[slot]?.fourth_prize?.length) {
       prizeData.fourth_prize = dayDb[slot].fourth_prize;
     }
-    if ((!prizeData.fifth_prize || prizeData.fifth_prize.length === 0) && dayDb[slot]?.fifth_prize?.length) {
+    if ((!prizeData.fifth_prize || prizeData.fifth_prize.length < 50) && dayDb[slot]?.fifth_prize?.length) {
       prizeData.fifth_prize = dayDb[slot].fifth_prize;
     }
   }
 
   if (!prizeData || !prizeData.first_prize?.number) {
     console.error(`[Poller] Could not extract valid prize data for ${dateStr} [${slot}].`);
-    return false;
+    return { status: 'PENDING', diffMin: 0 };
   }
 
-  // Mark telegram_sent flag
+  prizeData.draw_name = resolvedDrawName;
   prizeData.telegram_sent = alreadyTelegrammed || Boolean(db[dateStr]?.[slot]?.telegram_sent);
 
   // Update live_draws.json
@@ -721,13 +871,6 @@ async function processSlot(dateStr, slot) {
     console.warn('[Poller] SEO Ping warning:', pingErr.message);
   }
 
-  // Automatically broadcast push notification to all subscribed users via OneSignal
-  try {
-    // OneSignal push omitted
-  } catch (pushErr) {
-    console.warn('[Poller] OneSignal push warning:', pushErr.message);
-  }
-
   // Broadcast verified draw results to official Telegram channel @dearresultlive ONLY if not already sent!
   if (!prizeData.telegram_sent) {
     try {
@@ -742,18 +885,51 @@ async function processSlot(dateStr, slot) {
   } else {
     console.log(`[Poller] ℹ️ Telegram alert already broadcasted for ${dateStr} [${slot}]. Suppressing duplicate Stage 2 broadcast.`);
   }
-  // Auto-sync with GitHub repository to trigger Cloudflare Pages static build
-  try {
-    const { execSync } = await import("child_process");
-    console.log(`[Poller] Auto-committing and pushing verified results to GitHub...`);
-    execSync(`git add web/src/data/live_draws.json web/public/results/${dateStr}/`, { stdio: "ignore" });
-    execSync(`git commit -m "chore(live): auto-publish verified results for ${dateStr} [${slot}]"`, { stdio: "ignore" });
-    execSync("git push origin main", { stdio: "ignore" });
-    console.log(`[Poller] Git push complete. Cloudflare Pages build triggered.`);
-  } catch (gitErr) {
-    console.log(`[Poller] Git auto-sync: ${gitErr.message || "Already up to date"}`);
+
+  // In GitHub Actions, leave commit & push to workflow step so has_changes=true triggers SEO ping & Pages build
+  if (!process.env.GITHUB_ACTIONS) {
+    try {
+      const { execSync } = await import("child_process");
+      console.log(`[Poller] Auto-committing and pushing verified results to GitHub...`);
+      execSync(`git add web/src/data/live_draws.json web/public/results/${dateStr}/`, { stdio: "ignore" });
+      execSync(`git commit -m "chore(live): auto-publish verified results for ${dateStr} [${slot}]"`, { stdio: "ignore" });
+      execSync("git push origin main", { stdio: "ignore" });
+      console.log(`[Poller] Git push complete. Cloudflare Pages build triggered.`);
+    } catch (gitErr) {
+      console.log(`[Poller] Git auto-sync: ${gitErr.message || "Already up to date"}`);
+    }
   }
   return { status: 'SUCCESS', diffMin: 0 };
+}
+
+/**
+ * Sweep last 7 days for any draw slots missed or awaiting full 2nd-5th OCR backfill
+ * (Handles midnight rollover delays when GitHub Actions cron runs late IST!)
+ */
+async function runBacklogSweep(maxSlots = 9) {
+  const istNow = getISTDate();
+  const db = loadLiveDraws();
+  let processed = 0;
+
+  for (let daysAgo = 1; daysAgo <= 7; daysAgo++) {
+    if (processed >= maxSlots) break;
+    const past = new Date(istNow);
+    past.setDate(past.getDate() - daysAgo);
+    const pastDateStr = getISTDateString(past);
+    const dayDb = db[pastDateStr] || {};
+
+    for (const slot of ['1PM', '6PM', '8PM']) {
+      if (processed >= maxSlots) break;
+      const rec = dayDb[slot];
+      const isComplete = Boolean(rec?.first_prize?.number && rec?.second_prize?.length >= 8 && rec?.fifth_prize?.length >= 50);
+      const hasWebp = fs.existsSync(path.join(ROOT_DIR, 'web', 'public', 'results', pastDateStr, `${slot.toLowerCase()}.webp`));
+      if (!isComplete || !hasWebp) {
+        console.log(`\n[BacklogSweep] Checking incomplete past slot: ${pastDateStr} [${slot}]...`);
+        await processSlot(pastDateStr, slot);
+        processed++;
+      }
+    }
+  }
 }
 
 /**
@@ -785,49 +961,59 @@ async function main() {
   console.log(`=======================================================`);
 
   const maxAttempts = isWatch ? Infinity : (isCi ? 12 : 1);
-  const sleepMs = 15000; // 15s interval for rapid ~15-second response to official releases
+  const sleepMs = 15000;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const currentDateStr = targetDate || getISTDateString();
-    const slotsToCheck = targetSlot ? [targetSlot] : getPendingSlots(getISTDate(), currentDateStr);
-    const timeLabel = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata' });
+  try {
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const currentDateStr = targetDate || getISTDateString();
+      const slotsToCheck = targetSlot ? [targetSlot] : getPendingSlots(getISTDate(), currentDateStr);
+      const timeLabel = new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Kolkata' });
 
-    let allVerifiedOrUpcoming = true;
+      let allVerifiedOrUpcoming = true;
 
-    for (const slot of slotsToCheck) {
-      console.log(`\n[${timeLabel} IST] [Surveillance ${attempt}/${maxAttempts}] Date: ${currentDateStr} | Slot: ${slot}...`);
+      for (const slot of slotsToCheck) {
+        console.log(`\n[${timeLabel} IST] [Surveillance ${attempt}/${maxAttempts}] Date: ${currentDateStr} | Slot: ${slot}...`);
 
-      const res = await processSlot(currentDateStr, slot);
-      const status = typeof res === 'object' ? res.status : (res ? 'VERIFIED' : 'PENDING');
+        const res = await processSlot(currentDateStr, slot);
+        const status = typeof res === 'object' ? res.status : (res ? 'VERIFIED' : 'PENDING');
 
-      if (status === 'SUCCESS' || status === 'VERIFIED') {
-        console.log(`[Poller] ✅ Verified result secured for ${currentDateStr} [${slot}].`);
-      } else if (status === 'UPCOMING') {
-        console.log(`[Poller] Slot ${slot} is upcoming.`);
-      } else {
-        // PENDING
-        allVerifiedOrUpcoming = false;
+        if (status === 'SUCCESS' || status === 'VERIFIED') {
+          console.log(`[Poller] ✅ Verified result secured for ${currentDateStr} [${slot}].`);
+        } else if (status === 'UPCOMING') {
+          console.log(`[Poller] Slot ${slot} is upcoming.`);
+        } else {
+          allVerifiedOrUpcoming = false;
+        }
+      }
+
+      if (allVerifiedOrUpcoming) {
+        console.log(`[Poller] All active slots for ${currentDateStr} are verified or upcoming.`);
+        if (!targetDate && !isWatch) {
+          await runBacklogSweep(9);
+        }
+        if (!isWatch) {
+          return;
+        } else {
+          console.log('[Poller] 🕒 Standing by for next slot check in 60s...');
+          await new Promise(r => setTimeout(r, 60000));
+          continue;
+        }
+      }
+
+      if (attempt < maxAttempts) {
+        console.log(`[Poller] Official result not yet declared by state. Standing by for next check in ${sleepMs / 1000}s...`);
+        await new Promise(r => setTimeout(r, sleepMs));
       }
     }
 
-    if (allVerifiedOrUpcoming) {
-      console.log(`[Poller] All active slots for ${currentDateStr} are verified or upcoming.`);
-      if (!isWatch) {
-        process.exit(0);
-      } else {
-        console.log('[Poller] 🕒 Standing by for next slot check in 60s...');
-        await new Promise(r => setTimeout(r, 60000));
-        continue;
-      }
+    if (!targetDate && !isWatch) {
+      await runBacklogSweep(9);
     }
 
-    if (attempt < maxAttempts) {
-      console.log(`[Poller] Official result not yet declared by state. Standing by for next check in ${sleepMs / 1000}s...`);
-      await new Promise(r => setTimeout(r, sleepMs));
-    }
+    console.log(`[Poller] Reached max surveillance attempts (${maxAttempts}). Window closed.`);
+  } finally {
+    await terminateOcrWorker();
   }
-
-  console.log(`[Poller] Reached max surveillance attempts (${maxAttempts}). Window closed.`);
 }
 
 main().catch(err => {

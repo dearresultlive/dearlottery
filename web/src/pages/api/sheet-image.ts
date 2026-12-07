@@ -54,14 +54,76 @@ export const GET: APIRoute = async ({ request }) => {
     }
   }
 
+  const workerSheetUrl = `https://dear-lottery-api.dearresultlive.workers.dev/api/sheet-image?date=${dateParam}&slot=${slotKey}`;
   const sambadJpgUrl = `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`;
   const sambadWebpUrl = `https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}.webp`;
 
-  // 1. Priority 1: Attempt Google Apps Script Relay (bypasses Cloudflare Error 403 on Sambad)
+  // 1. Priority 1: Cloudflare Worker Edge Image Proxy (reads stored D1 source_url directly in ~150ms)
   try {
-    const relayRes = await fetch(`${RELAY_BASE}?img=${encodeURIComponent(sambadJpgUrl)}`, {
+    const workerRes = await fetch(workerSheetUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(4500)
+    });
+    if (workerRes.ok) {
+      const contentType = workerRes.headers.get('content-type') || 'image/jpeg';
+      if (contentType.startsWith('image/') && !contentType.includes('svg')) {
+        const imageBytes = await workerRes.arrayBuffer();
+        return new Response(imageBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(imageBytes.byteLength),
+            'Cache-Control': 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=2592000',
+            'Access-Control-Allow-Origin': '*',
+            'X-Proxy-Origin': 'Worker-D1-Edge-Proxy',
+            'Vary': 'Accept'
+          }
+        });
+      }
+    }
+  } catch (workerErr) {
+    // Continue to live hash/archive resolution
+  }
+
+  // 2. Priority 2: Resolve live hashed Sambad image (#jx-pd rfHash) and Nagaland archive URL dynamically
+  const candidateUrls: string[] = [];
+  try {
+    const sRes = await fetch('https://lottery.sambad.com/', {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(3000)
+    });
+    if (sRes.ok) {
+      const sHtml = await sRes.text();
+      const jxMatch = sHtml.match(/<script[^>]*id=["']jx-pd["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (jxMatch) {
+        const jx = JSON.parse(jxMatch[1]);
+        const hash = jx?.rfHash?.[dateKey]?.[slotKey];
+        if (hash) {
+          candidateUrls.push(`https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}-${hash}.jpg`);
+          candidateUrls.push(`https://lottery.sambad.com/images/mobile/lottery-sambad-${slotKey}-${dateKey}-${hash}.webp`);
+        }
+      }
+    }
+  } catch {}
+
+  const prefix = slotKey.includes('6') ? 'DN' : slotKey.includes('8') ? 'EN' : 'MN';
+  candidateUrls.push(
+    `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_1.jpeg`,
+    `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_${slotKey.replace('pm', '')}.jpeg`,
+    sambadJpgUrl,
+    sambadWebpUrl
+  );
+
+  // 3. Priority 3: Google Apps Script Relay on best candidate (bypasses Sambad WAF if needed)
+  try {
+    const relayTarget = candidateUrls[0] || sambadJpgUrl;
+    const relayRes = await fetch(`${RELAY_BASE}?img=${encodeURIComponent(relayTarget)}`, {
       redirect: 'follow',
-      signal: AbortSignal.timeout(6000)
+      signal: AbortSignal.timeout(5000)
     });
     if (relayRes.ok) {
       const json = (await relayRes.json()) as any;
@@ -86,19 +148,6 @@ export const GET: APIRoute = async ({ request }) => {
   } catch (relayErr) {
     // Continue to direct candidates
   }
-
-  const prefix = slotKey.includes('6') ? 'DN' : slotKey.includes('8') ? 'EN' : 'MN';
-  const nagalandUrl1 = `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_1.jpeg`;
-  const nagalandUrl2 = `https://www.nagalandlotteryresults.com/wp-content/uploads/${year}/${month}/${prefix}${day}${month}${year.slice(2)}_${slotKey.replace('pm', '')}.jpeg`;
-
-  // 2. Priority 2: Direct upstream waterfall candidates
-  const candidateUrls = [
-    nagalandUrl1,
-    nagalandUrl2,
-    sambadJpgUrl,
-    sambadWebpUrl,
-    `https://dear-lottery-api.dearresultlive.workers.dev/api/sheet-image?date=${dateParam}&slot=${slotKey}`
-  ];
 
   for (const targetUrl of candidateUrls) {
     try {
