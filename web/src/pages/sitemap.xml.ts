@@ -1,8 +1,7 @@
 import type { APIRoute } from 'astro';
 import { getISTNow, getISTDateString } from '../lib/lottery-utils';
 
-export const prerender = true;
-
+// Dynamic SSR sitemap with edge caching so lastmod & daily draw URLs stay current every day
 export const GET: APIRoute = async ({ request }) => {
   const host = request?.url && request.url.includes('localhost') ? new URL(request.url).origin : 'https://dearresultlive.in';
   const istNow = getISTNow();

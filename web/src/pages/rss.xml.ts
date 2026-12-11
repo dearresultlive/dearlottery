@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { getISTNow, getISTDateString } from '../lib/lottery-utils';
 import liveDraws from '../data/live_draws.json';
 
-export const prerender = true;
+// Dynamic SSR RSS feed with 30-min edge cache so new draw dates stay fresh
 
 export const GET: APIRoute = async ({ request }) => {
   const host = request?.url && request.url.includes('localhost') ? new URL(request.url).origin : 'https://dearresultlive.in';
@@ -30,10 +30,8 @@ export const GET: APIRoute = async ({ request }) => {
         const fp = draw.first_prize;
         const fpText = typeof fp === 'object' ? `${fp.series || ''} ${fp.number || ''}`.trim() : String(fp);
 
-        // Format RFC 822 date
-        const d = new Date(date);
-        const hours = slot === '1PM' ? 13 : slot === '6PM' ? 18 : 20;
-        d.setHours(hours, 0, 0, 0);
+        const hourPad = slot === '1PM' ? '13' : slot === '6PM' ? '18' : '20';
+        const d = new Date(`${date}T${hourPad}:00:00+05:30`);
 
         items.push({
           title: `Dear Lottery Result ${slotHour} (${date}) - 1st Prize ₹1 Crore: ${fpText}`,

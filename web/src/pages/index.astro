@@ -5,7 +5,7 @@ import TicketChecker from '../components/TicketChecker';
 import LiveResultsTabs from '../components/LiveResultsTabs';
 import TelegramBanner from '../components/TelegramBanner.astro';
 import MoneyViewBanner from '../components/MoneyViewBanner.astro';
-import { fetchLatestDraws, fetchDrawsByDate, fetchFrequencyAnalytics } from '../lib/api';
+import { fetchLatestDraws, fetchDrawsByDate, fetchFrequencyAnalytics, compactDrawsForClient } from '../lib/api';
 import { getISTNow, getISTDateString } from '../lib/lottery-utils';
 
 const istNow = getISTNow();
@@ -18,8 +18,25 @@ const yesterdayDateStr = getISTDateString(yesterday);
 
 const draws = await fetchLatestDraws();
 const yesterdayDraws = await fetchDrawsByDate(yesterdayDateStr);
-const checkerDraws = [...draws, ...yesterdayDraws];
+const clientDraws = compactDrawsForClient(draws);
+const clientYesterdayDraws = compactDrawsForClient(yesterdayDraws);
+const checkerDraws = [...clientDraws, ...clientYesterdayDraws];
 const analytics = await fetchFrequencyAnalytics();
+
+const declaredToday = [...(draws || [])]
+  .filter(d => Boolean(d.parsed_data?.prizes?.first_prize?.number || d.prizes?.first_prize?.number))
+  .reverse();
+const activeSchemaDraw = declaredToday[0];
+const activeSchemaPrize = activeSchemaDraw?.parsed_data?.prizes?.first_prize || activeSchemaDraw?.prizes?.first_prize;
+const activeWinningTicket = activeSchemaPrize?.number ? `${activeSchemaPrize.series || ''} ${activeSchemaPrize.number}`.trim() : undefined;
+const activeDrawTime = activeSchemaDraw?.draw_time;
+const activeModIso = activeSchemaDraw?.id?.includes('8PM')
+  ? `${todayDateStr}T20:15:00+05:30`
+  : activeSchemaDraw?.id?.includes('6PM')
+    ? `${todayDateStr}T18:15:00+05:30`
+    : activeSchemaDraw?.id?.includes('1PM')
+      ? `${todayDateStr}T13:15:00+05:30`
+      : `${yesterdayDateStr}T20:15:00+05:30`;
 
 // High-Traffic Edge Caching Logic:
 // Protects Cloudflare edge from 100k+ surges while delivering results within 5 seconds of release
@@ -47,19 +64,50 @@ const isMorningEmpty = totalMinutes < 765 && !hasTodayDeclared;
 const lcpDate = isMorningEmpty ? yesterdayDateStr : todayDateStr;
 const lcpSlot = isMorningEmpty ? '8pm' : (totalMinutes >= 1170 ? '8pm' : totalMinutes >= 1050 ? '6pm' : '1pm');
 const lcpPreloadUrl = `/results/${lcpDate}/${lcpSlot}.avif`;
+const lcpPool = isMorningEmpty ? yesterdayDraws : draws;
+const lcpTargetDraw = lcpPool.find(d => d.id?.toLowerCase().endsWith(`-${lcpSlot}`));
+const lcpIsStatic = Boolean((lcpTargetDraw as any)?.is_verified_local);
+const schemaImgDate = (activeSchemaDraw as any)?.is_verified_local ? activeSchemaDraw.draw_date : (yesterdayDraws.some(d => (d as any).is_verified_local) ? yesterdayDateStr : undefined);
+const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawTime : undefined;
 ---
 
 <Layout
-  title={`Dear Lottery Result Today ${todayFormatted} Live (1PM, 6PM, 8PM) • আজকের রেজাল্ট | Lottery Sambad`}
-  description={`Official Dear Lottery Result Today (${todayFormatted}) for 1:00 PM Morning, 6:00 PM Day, and 8:00 PM Night. 1st Prize ₹1 Crore winning ticket number, official gazette sheet JPG/PDF, and all prize tables.`}
-  drawDate={todayDateStr}
-  preloadImage={{ url: lcpPreloadUrl, type: 'image/avif' }}
+  title={`Dear Lottery Result Today ${todayFormatted} (1PM, 6PM, 8PM) | Dear Result Live`}
+  description={`Dear Lottery Result Today (${todayFormatted}) live on Dear Result Live (Lottery Sambad). Check 1:00 PM Morning, 6:00 PM Day & 8:00 PM Night 1st Prize ₹1 Crore winning numbers, full prize table & official gazette PDF/JPG.`}
+  drawDate={schemaImgDate || todayDateStr}
+  drawTime={schemaImgTime}
+  winningNumbers={activeWinningTicket ? { firstPrize: activeWinningTicket } : undefined}
+  lastModified={activeModIso}
+  preloadImage={lcpIsStatic ? { url: lcpPreloadUrl, type: 'image/avif' } : undefined}
 >
   <div class="max-w-[620px] md:max-w-2xl lg:max-w-3xl mx-auto px-2.5 sm:px-4 py-2 sm:py-4 space-y-3 sm:space-y-4">
     
+    {/* Compact Above-the-Fold Semantic H1 Header (Clean Single-Language SSR for Strong SEO Signal) */}
+    <header class="bg-gradient-to-r from-blue-50 via-white to-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-center shadow-2xs">
+      <h1
+        id="status-title"
+        data-lang-swap
+        data-en={`Dear Lottery Result Today (${todayFormatted}) Live • 1PM, 6PM, 8PM | Lottery Sambad`}
+        data-bn={`আজকের ডিয়ার লটারি রেজাল্ট (${todayFormatted}) লাইভ • দুপুর ১টা, সন্ধ্যা ৬টা, রাত ৮টা`}
+        data-hi={`आज का डियर लॉटरी रिजल्ट (${todayFormatted}) लाइव • 1PM, 6PM, 8PM | लॉटरी संबाद`}
+        class="text-sm sm:text-lg font-black text-slate-900 leading-snug"
+      >
+        Dear Lottery Result Today ({todayFormatted}) Live • 1PM, 6PM, 8PM | Lottery Sambad
+      </h1>
+      <p
+        data-lang-swap
+        data-en="Official Nagaland & Sikkim Lottery Sambad 1st Prize ₹1 Crore, all prize tables & Gazette sheet on Dear Result Live."
+        data-bn="ডিয়ার রেজাল্ট লাইভ-এ নাগাল্যান্ড ও সিকিম লটারি সংবাদ ১ম পুরস্কার ১ কোটি ও অফিসিয়াল গেজেট শিট সরাসরি দেখুন।"
+        data-hi="डियर रिजल्ट लाइव पर नागालैंड व सिक्किम लॉटरी संबाद प्रथम पुरस्कार ₹1 करोड़ एवं गजट शीट लाइव देखें।"
+        class="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-snug"
+      >
+        Official Nagaland &amp; Sikkim Lottery Sambad 1st Prize ₹1 Crore, all prize tables &amp; Gazette sheet on Dear Result Live.
+      </p>
+    </header>
+
     {/* 1. TOP VIEWPORT: Instant Live Result Tabs & 1st Prize Number (Zero clutter above fold for mobile users) */}
     <section id="results">
-      <LiveResultsTabs client:load draws={draws} yesterdayDraws={yesterdayDraws} todayDateStr={todayDateStr} />
+      <LiveResultsTabs client:load draws={clientDraws} yesterdayDraws={clientYesterdayDraws} todayDateStr={todayDateStr} />
     </section>
 
     {/* 2. Instant Slim Ticket Checker (Hydrated When Scrolled Into View) */}
@@ -138,8 +186,8 @@ const lcpPreloadUrl = `/results/${lcpDate}/${lcpSlot}.avif`;
     {/* 3. Comprehensive SEO & Gazette Information Section (Placed Below Fold to protect against thin content while keeping mobile top 100% clean) */}
     <section class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-7 text-slate-700 space-y-6 shadow-sm">
       
-      {/* Semantic H1 & Overview */}
-      <header class="border-b border-slate-200 pb-4 space-y-2">
+      {/* Semantic H2 Overview (H1 sits above the fold for immediate search relevance) */}
+      <div class="border-b border-slate-200 pb-4 space-y-2">
         <div class="inline-flex items-center gap-1.5 bg-red-100 text-red-800 text-[10px] sm:text-xs font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider">
           <span class="w-2 h-2 rounded-full bg-red-600 animate-ping"></span>
           <span class="lang-en">Official Gazette Live Results</span>
@@ -147,18 +195,18 @@ const lcpPreloadUrl = `/results/${lcpDate}/${lcpSlot}.avif`;
           <span class="lang-hi">आधिकारिक गजट लाइव रिजल्ट</span>
         </div>
         
-        <h1 class="text-base sm:text-xl font-black text-slate-900 leading-snug" id="status-title">
-          <span class="lang-en">Dear Lottery Result Today • {todayFormatted} Live (1PM, 6PM, 8PM) | Lottery Sambad</span>
-          <span class="lang-bn">আজকের ডিয়ার লটারি রেজাল্ট • {todayFormatted} লাইভ (দুপুর ১টা, সন্ধ্যা ৬টা, রাত ৮টা) | লটারি সংবাদ</span>
-          <span class="lang-hi">आज का डियर लॉटरी रिजल्ट • {todayFormatted} लाइव (1:00 PM, 6:00 PM, 8:00 PM) | लॉटरी संबाद</span>
-        </h1>
+        <h2 class="text-base sm:text-xl font-black text-slate-900 leading-snug">
+          <span class="lang-en">Nagaland &amp; Sikkim State Dear Lottery Overview ({todayFormatted})</span>
+          <span class="lang-bn">নাগাল্যান্ড ও সিকিম ডিয়ার লটারি রেজাল্ট ({todayFormatted}) পরিচিতি</span>
+          <span class="lang-hi">नागालैंड और सिक्किम डियर लॉटरी रिजल्ट ({todayFormatted}) विवरण</span>
+        </h2>
 
         <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
           <span class="lang-en">Welcome to Dear Result Live, India's fastest authentic portal for Nagaland State Lotteries and Sikkim State Lotteries results. Daily official draws are conducted three times every day: 1:00 PM Morning, 6:00 PM Day, and 8:00 PM Night. All 1st prize ₹1 Crore winning tickets and complete prize tier numbers are extracted and verified directly from official Directorate gazette sheets under public domain government publication rules.</span>
           <span class="lang-bn">ডিয়ার রেজাল্ট লাইভ-এ আপনাকে স্বাগতম। নাগাল্যান্ড ও সিকিম রাজ্য লটারির (লটারি সংবাদ) সঠিক ও অফিশিয়াল রেজাল্ট সবার আগে দেখতে এখানে প্রতিদিন ভিজিট করুন। প্রতিদিন সরকারিভাবে দুপুর ১:০০, সন্ধ্যা ৬:০০ ও রাত ৮:০০ টায় ড্র অনুষ্ঠিত হয়। ১ম পুরস্কার ১ কোটি টাকার বিজয়ী টিকিট নম্বর ও সম্পূর্ণ গেজেট শিট সরাসরি ডিরেক্টরেট থেকে যাচাই করে প্রকাশ করা হয়।</span>
           <span class="lang-hi">डियर रिजल्ट लाइव पर आपका स्वागत है। नागालैंड और सिक्किम राज्य लॉटरी (लॉटरी संबाद) के सबसे सटीक व आधिकारिक परिणाम प्रतिदिन दोपहर 1:00 बजे, शाम 6:00 बजे और रात 8:00 बजे यहां लाइव प्रकाशित किए जाते हैं। प्रथम पुरस्कार ₹1 करोड़ का विजयी टिकट और संपूर्ण गजट शीट आधिकारिक सरकारी रिकॉर्ड से सत्यापित करके उपलब्ध कराई जाती है।</span>
         </p>
-      </header>
+      </div>
 
       {/* Official Prize Structure Table */}
       <div class="space-y-3">

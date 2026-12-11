@@ -45,6 +45,30 @@ export interface DrawItem {
     } | null;
   };
   prizes?: any;
+  image_r2_url?: string;
+  pdf_r2_url?: string;
+  is_verified_local?: boolean;
+}
+
+/**
+ * Strips heavyweight duplicate raw_json & nested parsed_data copies before
+ * serializing draws into Astro island HTML props (reduces SSR HTML ~55+ KB).
+ */
+export function compactDrawsForClient(draws: DrawItem[]): any[] {
+  return (draws || []).map((d: any) => ({
+    id: d.id,
+    draw_date: d.draw_date,
+    draw_time: d.draw_time,
+    draw_name: d.draw_name,
+    draw_number: d.draw_number,
+    status: d.status,
+    source_url: d.source_url,
+    image_r2_url: d.image_r2_url,
+    pdf_r2_url: d.pdf_r2_url,
+    checksum: d.checksum,
+    is_verified_local: d.is_verified_local,
+    prizes: d.parsed_data?.prizes || d.prizes || null
+  }));
 }
 
 function mergeSlotDraws(localDraws: DrawItem[], remoteDraws: DrawItem[]): DrawItem[] {

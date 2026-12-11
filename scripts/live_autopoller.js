@@ -42,6 +42,16 @@ function getISTDateString(d = getISTDate()) {
   return `${y}-${m}-${day}`;
 }
 
+function isFullDrawRecord(rec) {
+  return Boolean(
+    rec?.first_prize?.number &&
+    (rec.second_prize?.length || 0) >= 8 &&
+    (rec.third_prize?.length || 0) >= 8 &&
+    (rec.fourth_prize?.length || 0) >= 8 &&
+    (rec.fifth_prize?.length || 0) >= 90
+  );
+}
+
 function getPendingSlots(istDate = getISTDate(), dateStr = getISTDateString(istDate)) {
   const isPastDate = dateStr < getISTDateString(istDate);
   const h = istDate.getHours();
@@ -54,19 +64,19 @@ function getPendingSlots(istDate = getISTDate(), dateStr = getISTDateString(istD
   const pending = [];
   // 1PM: due at 13:00 (780 min)
   if (totalMin >= 775) {
-    if (!dayDb['1PM']?.second_prize?.length || dayDb['1PM'].second_prize.length < 8) {
+    if (!isFullDrawRecord(dayDb['1PM'])) {
       pending.push('1PM');
     }
   }
   // 6PM: due at 18:00 (1080 min)
   if (totalMin >= 1075) {
-    if (!dayDb['6PM']?.second_prize?.length || dayDb['6PM'].second_prize.length < 8) {
+    if (!isFullDrawRecord(dayDb['6PM'])) {
       pending.push('6PM');
     }
   }
   // 8PM: due at 20:00 (1200 min)
   if (totalMin >= 1195) {
-    if (!dayDb['8PM']?.second_prize?.length || dayDb['8PM'].second_prize.length < 8) {
+    if (!isFullDrawRecord(dayDb['8PM'])) {
       pending.push('8PM');
     }
   }
@@ -392,10 +402,10 @@ function parseOcrLines(lines, slot, dateStr, sambadFirstPrize) {
 
   // Locate 3rd & 4th prize block strictly BEFORE any mid-sheet ad banner!
   const adStart = upperLines.findIndex(
-    (l, i) => i > last2ndIdx && /PUNJAB\s*STATE|DIWALI\s*BUMPER|X-MAS\s*BUMPER|PUJA\s*BUMPER|MONTHLY\s*LOTTERY|GUARANTEED|SOLD\s*TICKETS|Directorate|CROREPAT/i.test(l)
+    (l, i) => i > last2ndIdx && /PUNJAB\s*STATE|DIWALI\s*BUMPER|X-MAS\s*BUMPER|PUJA\s*BUMPER|MONTHLY\s*LOTTERY|GUARANTEED|SOLD\s*TICKETS|Directorate|CROREPAT|DEAR\s*MAGIC|Draw\s*Date\s*[:;]/i.test(l)
   );
   const preAdUpper = adStart !== -1 ? upperLines.slice(0, adStart) : upperLines;
-  let thirdStart = preAdUpper.findIndex((l, i) => i > last2ndIdx && /\b3rd\b|450\s*\//i.test(l));
+  let thirdStart = preAdUpper.findIndex((l, i) => i > last2ndIdx && /\b3rd\b|450\s*\/|500\s*\//i.test(l));
   if (thirdStart === -1) {
     thirdStart = Math.max(0, last2ndIdx + 1);
   }
@@ -421,7 +431,7 @@ function parseOcrLines(lines, slot, dateStr, sambadFirstPrize) {
     const mid4 = [...new Set(m4Upper)];
     let splitAt = 10;
     for (let i = 1; i < mid4.length; i++) {
-      if (parseInt(mid4[i], 10) < parseInt(mid4[i - 1], 10) && i >= 5 && i <= 11) {
+      if (parseInt(mid4[i], 10) < parseInt(mid4[i - 1], 10) && i >= 9 && i <= 11) {
         splitAt = i;
         break;
       }
@@ -589,7 +599,7 @@ async function processSlot(dateStr, slot) {
   const db = loadLiveDraws();
   const dayDb = db[dateStr] || {};
   if (dayDb[slot] && dayDb[slot].first_prize?.number) {
-    if (dayDb[slot].telegram_sent && dayDb[slot].second_prize?.length >= 8) {
+    if (dayDb[slot].telegram_sent && isFullDrawRecord(dayDb[slot])) {
       console.log(`[Poller] ${dateStr} [${slot}] already fully verified: 1st Prize ${dayDb[slot].first_prize.series} ${dayDb[slot].first_prize.number}.`);
       return { status: 'VERIFIED', diffMin: 0 };
     }
@@ -669,6 +679,9 @@ async function processSlot(dateStr, slot) {
     } catch (e) {
       console.warn('[Poller] Failed to download Sambad image:', e.message);
     }
+  }
+  if (!sourceUrl && edgeDraw?.source_url) {
+    sourceUrl = edgeDraw.source_url;
   }
 
   // Generate ultra-fast mobile AVIF (~45 KB) & WebP (~85 KB) for instant sub-0.8s LCP
@@ -785,28 +798,39 @@ async function processSlot(dateStr, slot) {
   let prizeData = null;
 
   if (fs.existsSync(localImgPath)) {
-    console.log(`[Poller] Executing local Tesseract OCR on ${localImgPath}...`);
+    console.log(`[Poller] Executing multi-resolution Tesseract OCR on ${localImgPath}...`);
     try {
-      let ocrInput = localImgPath;
-      try {
-        const sharp = (await import('sharp')).default;
-        ocrInput = await sharp(localImgPath)
-          .resize({ width: 1200 })
-          .greyscale()
-          .normalize()
-          .sharpen()
-          .png()
-          .toBuffer();
-        console.log('[Poller] Preprocessed image via sharp (grayscale + normalized PNG) for maximum OCR accuracy');
-      } catch (sharpErr) {
-        console.warn('[Poller] sharp preprocessing fallback to raw path:', sharpErr.message);
-      }
-
+      const sharp = (await import('sharp')).default;
       const worker = await getOcrWorker();
-      const ret = await worker.recognize(ocrInput);
+      const isAsc = arr => arr && arr.every((v, i) => i === 0 || parseInt(v, 10) > parseInt(arr[i - 1], 10));
+      const scoreParse = pd =>
+        (pd.second_prize.length === 10 ? 20 : pd.second_prize.length) +
+        (pd.third_prize.length === 10 && isAsc(pd.third_prize) ? 30 : pd.third_prize.length) +
+        (pd.fourth_prize.length === 10 && isAsc(pd.fourth_prize) ? 30 : pd.fourth_prize.length) +
+        pd.fifth_prize.length;
 
-      const lines = ret.data.text.split('\n');
-      prizeData = parseOcrLines(lines, slot, dateStr, sambadFirstPrize);
+      let bestParse = null;
+      for (const [widthPx, useThreshold] of [[1400, false], [1800, false], [1600, true]]) {
+        let pipe = sharp(localImgPath).resize({ width: widthPx }).greyscale().normalize();
+        pipe = useThreshold ? pipe.threshold(165) : pipe.sharpen();
+        const ocrInput = await pipe.png().toBuffer();
+        const ret = await worker.recognize(ocrInput);
+        const pd = parseOcrLines(ret.data.text.split('\n'), slot, dateStr, sambadFirstPrize);
+        if (!bestParse || scoreParse(pd) > scoreParse(bestParse)) {
+          bestParse = pd;
+        }
+        if (
+          bestParse.second_prize.length === 10 &&
+          bestParse.third_prize.length === 10 &&
+          bestParse.fourth_prize.length === 10 &&
+          bestParse.fifth_prize.length >= 98 &&
+          isAsc(bestParse.third_prize) &&
+          isAsc(bestParse.fourth_prize)
+        ) {
+          break;
+        }
+      }
+      prizeData = bestParse;
       console.log(`[Poller] OCR extraction complete:`);
       console.log(`  1st Prize: ${prizeData.first_prize.series} ${prizeData.first_prize.number}`);
       console.log(`  2nd Prize: ${prizeData.second_prize.length} numbers`);
@@ -886,8 +910,8 @@ async function processSlot(dateStr, slot) {
     console.log(`[Poller] ℹ️ Telegram alert already broadcasted for ${dateStr} [${slot}]. Suppressing duplicate Stage 2 broadcast.`);
   }
 
-  // In GitHub Actions, leave commit & push to workflow step so has_changes=true triggers SEO ping & Pages build
-  if (!process.env.GITHUB_ACTIONS) {
+  // In GitHub Actions or local dry-sync, leave commit & push to caller
+  if (!process.env.GITHUB_ACTIONS && !process.env.SKIP_GIT_SYNC) {
     try {
       const { execSync } = await import("child_process");
       console.log(`[Poller] Auto-committing and pushing verified results to GitHub...`);
@@ -921,7 +945,7 @@ async function runBacklogSweep(maxSlots = 9) {
     for (const slot of ['1PM', '6PM', '8PM']) {
       if (processed >= maxSlots) break;
       const rec = dayDb[slot];
-      const isComplete = Boolean(rec?.first_prize?.number && rec?.second_prize?.length >= 8 && rec?.fifth_prize?.length >= 50);
+      const isComplete = isFullDrawRecord(rec);
       const hasWebp = fs.existsSync(path.join(ROOT_DIR, 'web', 'public', 'results', pastDateStr, `${slot.toLowerCase()}.webp`));
       if (!isComplete || !hasWebp) {
         console.log(`\n[BacklogSweep] Checking incomplete past slot: ${pastDateStr} [${slot}]...`);

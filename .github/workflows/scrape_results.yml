@@ -5,12 +5,14 @@ on:
     # 1:00 PM IST draw (07:30 UTC): Primary + catchup (offset off congested :00/:15/:30/:45 minutes)
     - cron: '43 7 * * *'
     - cron: '7,27 8 * * *'
+    - cron: '17 9 * * *'
     # 6:00 PM IST draw (12:30 UTC): Primary + catchup
     - cron: '43 12 * * *'
     - cron: '7,27 13 * * *'
-    # 8:00 PM IST draw (14:30 UTC): Primary + catchup + next-morning safety sweep (8:43 AM IST)
+    # 8:00 PM IST draw (14:30 UTC): Primary + catchup + night/morning safety sweeps
     - cron: '43 14 * * *'
     - cron: '7,27 15 * * *'
+    - cron: '17 16,19 * * *'
     - cron: '13 3 * * *'
   workflow_dispatch:
     inputs:

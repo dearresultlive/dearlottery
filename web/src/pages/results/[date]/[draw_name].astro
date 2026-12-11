@@ -3,7 +3,7 @@ import Layout from '../../../layouts/Layout.astro';
 import LiveResultsTabs from '../../../components/LiveResultsTabs';
 import TicketChecker from '../../../components/TicketChecker';
 import TelegramBanner from '../../../components/TelegramBanner.astro';
-import { fetchDrawsByDate } from '../../../lib/api';
+import { fetchDrawsByDate, compactDrawsForClient } from '../../../lib/api';
 import { getISTNow, getISTDateString } from '../../../lib/lottery-utils';
 
 const { date, draw_name } = Astro.params;
@@ -26,11 +26,13 @@ if (rawSlug.endsWith('.pdf')) {
 
 // Fetch all draws for the target date
 const allDraws = await fetchDrawsByDate(targetDate);
+const clientAllDraws = compactDrawsForClient(allDraws);
 
 const prevDate = new Date(targetDate);
 prevDate.setDate(prevDate.getDate() - 1);
 const prevDateStr = getISTDateString(prevDate);
 const prevDraws = await fetchDrawsByDate(prevDateStr);
+const clientPrevDraws = compactDrawsForClient(prevDraws);
 
 // Resolve slot: 1PM, 6PM, 8PM
 let activeSlot: '1PM' | '6PM' | '8PM' = '1PM';
@@ -98,7 +100,7 @@ if (!isToday) {
   drawDate={targetDate}
   drawTime={slotHour}
   winningNumbers={isDeclared && firstPrize ? { firstPrize: `${firstPrize.series} ${firstPrize.number}` } : undefined}
-  preloadImage={{ url: `/results/${targetDate}/${slotKey}.avif`, type: 'image/avif' }}
+  preloadImage={(selectedDraw as any)?.is_verified_local ? { url: `/results/${targetDate}/${slotKey}.avif`, type: 'image/avif' } : undefined}
 >
   <div class="max-w-[620px] md:max-w-2xl lg:max-w-3xl mx-auto px-2.5 sm:px-4 py-3 sm:py-6 space-y-4 sm:space-y-6">
     
@@ -115,8 +117,8 @@ if (!isToday) {
     <section id="results">
       <LiveResultsTabs
         client:load
-        draws={allDraws}
-        yesterdayDraws={prevDraws}
+        draws={clientAllDraws}
+        yesterdayDraws={clientPrevDraws}
         todayDateStr={targetDate}
         initialSlot={activeSlot}
       />
@@ -124,7 +126,7 @@ if (!isToday) {
 
     {/* Scoped Ticket Checker */}
     <section id="checker">
-      <TicketChecker client:load initialDraws={allDraws} variant="slim" />
+      <TicketChecker client:load initialDraws={clientAllDraws} variant="slim" />
     </section>
 
     {/* Official Telegram Channel Join CTA */}

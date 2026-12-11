@@ -17,13 +17,14 @@ interface Props {
     question: string;
     answer: string;
   }>;
+  lastModified?: string;
   preloadImage?: {
     url: string;
     type?: string;
   };
 }
 
-const { title, description, drawDate, drawTime, winningNumbers, faqItems, preloadImage } = Astro.props;
+const { title, description, drawDate, drawTime, winningNumbers, faqItems, lastModified, preloadImage } = Astro.props;
 const currentPath = Astro.url.pathname;
 const isHomeActive = currentPath === '/' || (currentPath.startsWith('/results') && !currentPath.includes('yesterday'));
 const isLuckyActive = currentPath === '/lucky-ticket' || currentPath === '/demo';
@@ -41,13 +42,27 @@ const isMoreActive = currentPath === '/analytics' || currentPath === '/yesterday
     drawTime={drawTime}
     winningNumbers={winningNumbers}
     faqItems={faqItems}
+    lastModified={lastModified}
     preloadImage={preloadImage}
   />
   <script is:inline>
+    function applySwapLang(lang) {
+      try {
+        var nodes = document.querySelectorAll('[data-lang-swap]');
+        for (var i = 0; i < nodes.length; i++) {
+          var nextText = nodes[i].getAttribute('data-' + lang) || nodes[i].getAttribute('data-en');
+          if (nextText) nodes[i].textContent = nextText;
+        }
+      } catch (e) {}
+    }
+
     try {
       var savedLang = localStorage.getItem('dearlottery_lang');
       if (savedLang === 'bn' || savedLang === 'hi' || savedLang === 'en') {
         document.documentElement.setAttribute('data-lang', savedLang);
+        if (savedLang !== 'en') {
+          document.addEventListener('DOMContentLoaded', function() { applySwapLang(savedLang); });
+        }
       } else {
         document.documentElement.setAttribute('data-lang', 'en');
       }
@@ -56,6 +71,7 @@ const isMoreActive = currentPath === '/analytics' || currentPath === '/yesterday
     window.addEventListener('dearlottery:lang_change', function(e) {
       if (e.detail) {
         document.documentElement.setAttribute('data-lang', e.detail);
+        applySwapLang(e.detail);
       }
     });
 

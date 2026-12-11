@@ -2,7 +2,7 @@
 import Layout from '../../../layouts/Layout.astro';
 import LiveResultsTabs from '../../../components/LiveResultsTabs';
 import TicketChecker from '../../../components/TicketChecker';
-import { fetchDrawsByDate } from '../../../lib/api';
+import { fetchDrawsByDate, compactDrawsForClient } from '../../../lib/api';
 import { getISTDateString } from '../../../lib/lottery-utils';
 
 const { date } = Astro.params;
@@ -13,6 +13,8 @@ const prevDate = new Date(targetDate);
 prevDate.setDate(prevDate.getDate() - 1);
 const prevDateStr = getISTDateString(prevDate);
 const prevDraws = await fetchDrawsByDate(prevDateStr);
+const clientDraws = compactDrawsForClient(draws);
+const clientPrevDraws = compactDrawsForClient(prevDraws);
 ---
 
 <Layout
@@ -45,12 +47,12 @@ const prevDraws = await fetchDrawsByDate(prevDateStr);
 
     {/* Live Results Viewport */}
     <section id="results">
-      <LiveResultsTabs client:load draws={draws} yesterdayDraws={prevDraws} todayDateStr={targetDate} />
+      <LiveResultsTabs client:load draws={clientDraws} yesterdayDraws={clientPrevDraws} todayDateStr={targetDate} />
     </section>
 
     {/* Scoped Ticket Checker */}
     <section id="checker">
-      <TicketChecker client:load initialDraws={draws} variant="slim" />
+      <TicketChecker client:load initialDraws={clientDraws} variant="slim" />
     </section>
 
     {/* Quick Return to Today */}
