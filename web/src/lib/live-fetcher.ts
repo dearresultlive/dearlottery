@@ -31,16 +31,13 @@ function parseSambadHtmlForSlot(html: string, dateKey: string, slotKey: string) 
     } catch {}
   }
 
-  // 1. Modern .rcard format (deployed Dec 2026+)
-  const rcardRegex = new RegExp(
-    `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-slot=["']${slotKey}["'][^>]*data-date=["']${dateKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
-    'i'
+  // 1. Modern .rcard format (scoped within single card)
+  const cardBlocks = html.split(/(?=<div[^>]*class=["'][^"']*rcard\b)/i);
+  const targetCard = cardBlocks.find(blk =>
+    new RegExp(`data-slot=["']${slotKey}["']`, 'i').test(blk.slice(0, 260)) &&
+    new RegExp(`data-date=["']${dateKey}["']`, 'i').test(blk.slice(0, 260))
   );
-  const altRcardRegex = new RegExp(
-    `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-date=["']${dateKey}["'][^>]*data-slot=["']${slotKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
-    'i'
-  );
-  const rm = html.match(rcardRegex) || html.match(altRcardRegex);
+  const rm = targetCard?.match(/<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\/span>\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\/span>/i);
   if (rm) {
     const series = rm[1].trim().toUpperCase();
     const number = rm[2].trim();
@@ -151,7 +148,7 @@ export async function checkAndFetchLiveSlot(
       const html = await res.text();
       const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
       const desc = descMatch ? descMatch[1] : '';
-      if (!desc.includes(dotDate) && !desc.includes(dashDate) && !html.includes(dotDate) && !html.includes(dashDate)) {
+      if (!desc.includes(dotDate) && !desc.includes(dashDate)) {
         return null;
       }
       const reg = new RegExp(slotText + '[:\\s·\\-]+([0-9]{1,2}[A-Z])\\s+([0-9]{5})', 'i');

@@ -164,16 +164,13 @@ async function checkLotterySambad(dateStr, slot) {
       }
       const hashSuffix = rfHash ? `-${rfHash}` : '';
 
-      // 1a. Modern .rcard format
-      const rcardRegex = new RegExp(
-        `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-slot=["']${slotKey}["'][^>]*data-date=["']${dateKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
-        'i'
+      // 1a. Modern .rcard format (strictly scoped to single card element so regex never bleeds across dates)
+      const cardBlocks = html.split(/(?=<div[^>]*class=["'][^"']*rcard\b)/i);
+      const targetCard = cardBlocks.find(blk =>
+        new RegExp(`data-slot=["']${slotKey}["']`, 'i').test(blk.slice(0, 260)) &&
+        new RegExp(`data-date=["']${dateKey}["']`, 'i').test(blk.slice(0, 260))
       );
-      const altRcardRegex = new RegExp(
-        `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-date=["']${dateKey}["'][^>]*data-slot=["']${slotKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
-        'i'
-      );
-      const rm = html.match(rcardRegex) || html.match(altRcardRegex);
+      const rm = targetCard?.match(/<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\/span>\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\/span>/i);
       if (rm) {
         const series = rm[1].trim().toUpperCase();
         const number = rm[2].trim();
@@ -218,33 +215,35 @@ async function checkLotterySambad(dateStr, slot) {
     // Sambad request failed or timeout
   }
 
-  // 1c. Mirror fallback for today's 1st prize (sambadlottery.com)
-  try {
-    const res = await fetch('https://sambadlottery.com/', {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-      signal: AbortSignal.timeout(5000)
-    });
-    if (res.ok) {
-      const html = await res.text();
-      const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
-      const desc = descMatch ? descMatch[1] : '';
-      if (desc.includes(dotDate) || desc.includes(dashDate) || html.includes(dotDate) || html.includes(dashDate)) {
-        const reg = new RegExp(slotText + '[:\\s·\\-]+([0-9]{1,2}[A-Z])\\s+([0-9]{5})', 'i');
-        const m = desc.match(reg);
-        if (m) {
-          return {
-            declared: true,
-            series: m[1].toUpperCase(),
-            number: m[2],
-            drawName: `DEAR ${slot}`,
-            drawNumber: '50',
-            imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`,
-            pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`
-          };
+  // 1c. Mirror fallback strictly for today's live 1st prize (sambadlottery.com)
+  if (dateStr === getISTDateString()) {
+    try {
+      const res = await fetch('https://sambadlottery.com/', {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+        signal: AbortSignal.timeout(5000)
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
+        const desc = descMatch ? descMatch[1] : '';
+        if (desc.includes(dotDate) || desc.includes(dashDate)) {
+          const reg = new RegExp(slotText + '[:\\s·\\-]+([0-9]{1,2}[A-Z])\\s+([0-9]{5})', 'i');
+          const m = desc.match(reg);
+          if (m) {
+            return {
+              declared: true,
+              series: m[1].toUpperCase(),
+              number: m[2],
+              drawName: `DEAR ${slot}`,
+              drawNumber: '50',
+              imageUrl: `https://lottery.sambad.com/images/lottery-sambad-${slotKey}-${dateKey}.jpg`,
+              pdfUrl: `https://lottery.sambad.com/pdf/lottery-sambad-${slotKey}-${dateKey}.pdf`
+            };
+          }
         }
       }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   return null;
 }
@@ -345,7 +344,7 @@ async function downloadBuffer(url, retries = 2) {
 
 function cleanLineForTokens(line) {
   return line
-    .replace(/\b\d{1,5}\s*\/[-=]*/g, ' ')
+    .replace(/\b\d{1,5}\s*[)\]]?\s*\/[-=]*/g, ' ')
     .replace(/\b\d{2}[\/.\-]\d{2}[\/.\-]\d{2,4}\b/g, ' ')
     .replace(/(?:BUMPER|X-MAS|PUJA|DIWALI|DRAW\s*ON)[^\n]*?\b202\d\b/gi, ' ');
 }
@@ -405,7 +404,10 @@ function parseOcrLines(lines, slot, dateStr, sambadFirstPrize) {
     (l, i) => i > last2ndIdx && /PUNJAB\s*STATE|DIWALI\s*BUMPER|X-MAS\s*BUMPER|PUJA\s*BUMPER|MONTHLY\s*LOTTERY|GUARANTEED|SOLD\s*TICKETS|Directorate|CROREPAT|DEAR\s*MAGIC|Draw\s*Date\s*[:;]/i.test(l)
   );
   const preAdUpper = adStart !== -1 ? upperLines.slice(0, adStart) : upperLines;
-  let thirdStart = preAdUpper.findIndex((l, i) => i > last2ndIdx && /\b3rd\b|450\s*\/|500\s*\//i.test(l));
+  // When 2nd prize was found cleanly, 3rd prize starts immediately on the next line (prevents skipping line 1 if "3rd" is OCR-garbled)
+  let thirdStart = (secondPrize.length > 0 && last2ndIdx >= 0)
+    ? last2ndIdx + 1
+    : preAdUpper.findIndex((l, i) => i > last2ndIdx && /\b3rd\b|450\s*\/|500\s*\//i.test(l));
   if (thirdStart === -1) {
     thirdStart = Math.max(0, last2ndIdx + 1);
   }
@@ -413,7 +415,7 @@ function parseOcrLines(lines, slot, dateStr, sambadFirstPrize) {
     .slice(thirdStart)
     .filter(l => !/Cons\.?\s*Prize|Sold\s*by|Remaining\s*Serial|1000\s*\/-/i.test(l));
 
-  const fourthRelIdx = prize3And4Lines.findIndex(l => /\b4th\b|250\s*\//i.test(l));
+  const fourthRelIdx = prize3And4Lines.findIndex(l => /\b4th\b|250\s*[)\]]?\s*\//i.test(l));
 
   let thirdPrize = [];
   let fourthPrize = [];
@@ -810,7 +812,7 @@ async function processSlot(dateStr, slot) {
         pd.fifth_prize.length;
 
       let bestParse = null;
-      for (const [widthPx, useThreshold] of [[1400, false], [1800, false], [1600, true]]) {
+      for (const [widthPx, useThreshold] of [[1600, false], [1400, false], [1800, true]]) {
         let pipe = sharp(localImgPath).resize({ width: widthPx }).greyscale().normalize();
         pipe = useThreshold ? pipe.threshold(165) : pipe.sharpen();
         const ocrInput = await pipe.png().toBuffer();

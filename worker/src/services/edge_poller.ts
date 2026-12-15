@@ -60,11 +60,11 @@ async function checkSambadLottery(dateStr: string, slot: '1PM' | '6PM' | '8PM'):
     const descMatch = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']+)["']/i);
     const desc = descMatch ? descMatch[1] : '';
 
-    // Verify date on the page matches dateStr
+    // Verify date strictly in meta description so old navigation links never match today's 1st prize
     const [year, month, day] = dateStr.split('-');
     const dotDate = `${day}.${month}.${year}`;
     const dashDate = `${day}-${month}-${year}`;
-    if (!desc.includes(dotDate) && !desc.includes(dashDate) && !html.includes(dotDate) && !html.includes(dashDate)) {
+    if (!desc.includes(dotDate) && !desc.includes(dashDate)) {
       return null;
     }
 
@@ -313,11 +313,12 @@ export async function pollAndIngestLiveDraw(
           }
           const suffix = rfHash ? `-${rfHash}` : '';
 
-          const rcardRegex = new RegExp(
-            `<div[^>]*class=["'][^"']*rcard[^"']*["'][^>]*data-slot=["']${slotKey}["'][^>]*data-date=["']${dateKey}["'][\\s\\S]*?<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\\/span>\\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\\/span>`,
-            'i'
+          const cardBlocks = html.split(/(?=<div[^>]*class=["'][^"']*rcard\b)/i);
+          const targetCard = cardBlocks.find(blk =>
+            new RegExp(`data-slot=["']${slotKey}["']`, 'i').test(blk.slice(0, 260)) &&
+            new RegExp(`data-date=["']${dateKey}["']`, 'i').test(blk.slice(0, 260))
           );
-          const rm = html.match(rcardRegex);
+          const rm = targetCard?.match(/<span[^>]*class=["']rcard__ser["'][^>]*>([^<]*)<\/span>\s*<span[^>]*class=["']rcard__no["'][^>]*>([^<]*)<\/span>/i);
           if (rm && /^\d{5}$/.test(rm[2].trim())) {
             return {
               slotkey: slotKey,
