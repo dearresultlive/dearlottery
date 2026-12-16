@@ -4,7 +4,7 @@ import DrawCountdown from '../components/DrawCountdown';
 import TicketChecker from '../components/TicketChecker';
 import LiveResultsTabs from '../components/LiveResultsTabs';
 import TelegramBanner from '../components/TelegramBanner.astro';
-import MoneyViewBanner from '../components/MoneyViewBanner.astro';
+import AdBanner from '../components/AdBanner.astro';
 import { fetchLatestDraws, fetchDrawsByDate, fetchFrequencyAnalytics, compactDrawsForClient } from '../lib/api';
 import { getISTNow, getISTDateString } from '../lib/lottery-utils';
 
@@ -117,7 +117,7 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
 
     {/* Official Telegram Channel Join CTA */}
     <TelegramBanner />
-    <MoneyViewBanner />
+    <AdBanner />
 
     
     {/* Quick Target Numbers / Common Middle Prediction Teaser */}

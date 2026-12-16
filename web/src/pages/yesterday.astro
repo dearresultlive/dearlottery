@@ -3,7 +3,7 @@ import Layout from '../layouts/Layout.astro';
 import LiveResultsTabs from '../components/LiveResultsTabs';
 import TicketChecker from '../components/TicketChecker';
 import TelegramBanner from '../components/TelegramBanner.astro';
-import MoneyViewBanner from '../components/MoneyViewBanner.astro';
+import AdBanner from '../components/AdBanner.astro';
 import { fetchDrawsByDate, compactDrawsForClient } from '../lib/api';
 import { getISTNow, getISTDateString } from '../lib/lottery-utils';
 
@@ -106,8 +106,8 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600,
     {/* Official WhatsApp & Telegram Channels Join CTA */}
     <TelegramBanner />
 
-    {/* Money View Instant Personal Loan Partner Offer (rel="sponsored nofollow") */}
-    <MoneyViewBanner />
+    {/* Display Advertisement (300x250 CLS-safe) */}
+    <AdBanner />
 
     {/* High-Intent Internal Navigation CTAs */}
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-center text-xs">

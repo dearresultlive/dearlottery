@@ -1,0 +1,33 @@
+---
+/**
+ * CLS-safe 300x250 Display Ad Container (Adsterra).
+ * Reserves fixed 300x250 dimensions to prevent Cumulative Layout Shift (CLS = 0)
+ * and loads external script with defer so LCP/HTML parsing is never blocked.
+ */
+---
+
+<aside
+  aria-label="Advertisement"
+  class="bg-white border border-slate-200 rounded-2xl p-3 flex flex-col items-center justify-center shadow-xs"
+>
+  <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 select-none">
+    Advertisement
+  </span>
+  <div class="w-[300px] h-[250px] min-h-[250px] bg-slate-50 border border-slate-100 rounded-xl overflow-hidden flex items-center justify-center">
+    <script is:inline data-cfasync="false">
+      window.atOptions = {
+        'key': 'f35333f0afcc2ee245678b5c42fd08c0',
+        'format': 'iframe',
+        'height': 250,
+        'width': 300,
+        'params': {}
+      };
+    </script>
+    <script
+      is:inline
+      defer
+      data-cfasync="false"
+      src="https://bauval.org/22/f35333f0afcc2ee245678b5c42fd08c0"
+    ></script>
+  </div>
+</aside>
