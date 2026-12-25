@@ -72,11 +72,11 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=30, s-maxage=120, s
       <TicketChecker client:load initialDraws={checkerDraws} variant="slim" />
     </section>
 
+    {/* Display Advertisement (300x250 CLS-safe, directly beneath checker results) */}
+    <AdBanner />
+
     {/* Official WhatsApp & Telegram Channels Join CTA */}
     <TelegramBanner />
-
-    {/* Display Advertisement (300x250 CLS-safe) */}
-    <AdBanner />
 
     {/* Educational Content to Boost SEO & Dwell-Time (Trilingual) */}
     <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 text-slate-700 shadow-sm text-xs leading-relaxed">

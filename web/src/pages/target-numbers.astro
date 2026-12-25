@@ -99,10 +99,19 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300, s
       </span>
     </a>
 
-    {/* Primary Unified Target & Intelligence Tool */}
+    {/* Primary Target Board (Above the fold / immediate utility) */}
     <section id="target-tool">
+      <TargetNumbersTool client:load section="board" />
+    </section>
+
+    {/* Display Advertisement (300x250 CLS-safe, placed right between Target Board & Statistical Hub) */}
+    <AdBanner />
+
+    {/* Statistical Intelligence Hub (Top Middles, Endings, 4-Digit Repeats, Heatmap) */}
+    <section id="target-intelligence">
       <TargetNumbersTool
-        client:load
+        client:visible
+        section="hub"
         initialMatrix={analytics.matrix}
         initialHot={analytics.hotNumbers}
         initialCold={analytics.coldNumbers}
@@ -111,9 +120,6 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300, s
 
     {/* Official WhatsApp & Telegram Channels Join CTA */}
     <TelegramBanner />
-
-    {/* Display Advertisement (300x250 CLS-safe) */}
-    <AdBanner />
 
     {/* Sleek Ticket Checker Direct Link Banner */}
     <div class="bg-gradient-to-r from-blue-50 via-white to-indigo-50 border border-blue-200/90 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">

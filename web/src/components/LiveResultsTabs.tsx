@@ -46,6 +46,7 @@ interface LiveResultsTabsProps {
   todayDateStr?: string;
   isYesterdayPage?: boolean;
   initialSlot?: '1PM' | '6PM' | '8PM';
+  section?: 'full' | 'hero' | 'details';
 }
 
 export default function LiveResultsTabs({
@@ -53,8 +54,11 @@ export default function LiveResultsTabs({
   yesterdayDraws = [],
   todayDateStr,
   isYesterdayPage = false,
-  initialSlot
+  initialSlot,
+  section = 'full'
 }: LiveResultsTabsProps) {
+  const isHeroOnly = section === 'hero';
+  const isDetailsOnly = section === 'details';
   const slots = [
     { key: '1PM' as const, time: '1:00 PM', labelEn: 'Morning', labelBn: 'দুপুর ১:০০', labelHi: 'दोपहर 1:00', icon: '☀️' },
     { key: '6PM' as const, time: '6:00 PM', labelEn: 'Day', labelBn: 'সন্ধ্যা ৬:০০', labelHi: 'शाम 6:00', icon: '🌅' },
@@ -152,6 +156,7 @@ export default function LiveResultsTabs({
 
   // Update countdown every second for active upcoming slot and next 1PM draw
   useEffect(() => {
+    if (isDetailsOnly) return;
     const update = () => {
       setSlotCountdown(getSlotCountdown(activeSlot));
       setUpcoming1pmCountdown(getSlotCountdown('1PM'));
@@ -159,7 +164,7 @@ export default function LiveResultsTabs({
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, [activeSlot]);
+  }, [activeSlot, isDetailsOnly]);
 
   // Check if today has any published results
   const hasTodayResults = drawsList.some(d => 
@@ -169,6 +174,7 @@ export default function LiveResultsTabs({
 
   // Auto-detect Slot selection based on current IST time (when not manually overridden by user)
   useEffect(() => {
+    if (isDetailsOnly) return;
     if (initialSlot) {
       if (todayDateStr) setActiveDateStr(todayDateStr);
       setActiveSlot(initialSlot);
@@ -199,11 +205,11 @@ export default function LiveResultsTabs({
       setActiveDateStr(todayStr);
       setActiveSlot('1PM');
     }
-  }, [hasTodayResults, isYesterdayPage, initialSlot, todayDateStr, todayStr]);
+  }, [hasTodayResults, isYesterdayPage, initialSlot, todayDateStr, todayStr, isDetailsOnly]);
 
   // Auto-transition to current drawing slot when draw time arrives without manual refresh
   useEffect(() => {
-    if (isYesterdayPage || initialSlot) return;
+    if (isDetailsOnly || isYesterdayPage || initialSlot) return;
 
     const checkLiveTransition = () => {
       const istNow = getISTNow();
@@ -264,10 +270,11 @@ export default function LiveResultsTabs({
 
     const interval = setInterval(checkLiveTransition, 1000);
     return () => clearInterval(interval);
-  }, [activeDateStr, activeSlot, drawsList, todayStr, yesterdayDateStr, isYesterdayPage, initialSlot]);
+  }, [activeDateStr, activeSlot, drawsList, todayStr, yesterdayDateStr, isYesterdayPage, initialSlot, isDetailsOnly]);
 
   // Listen for auto-polling zero-refresh event from DrawCountdown
   useEffect(() => {
+    if (isDetailsOnly) return;
     const handleNewResult = (e: any) => {
       if (e.detail) {
         const newDraw = e.detail;
@@ -296,7 +303,7 @@ export default function LiveResultsTabs({
       window.addEventListener('dearlottery:new_result', handleNewResult);
       return () => window.removeEventListener('dearlottery:new_result', handleNewResult);
     }
-  }, [todayStr]);
+  }, [todayStr, isDetailsOnly]);
 
   // Master pool of all known draws (initial props + client-fetched history)
   const allKnownDraws = useMemo(() => {
@@ -429,6 +436,7 @@ export default function LiveResultsTabs({
   // Autonomous live polling when active slot is DRAWING, upcoming in active window, or awaiting 2nd-5th prize OCR completion
   const isWaitingForFullPrizes = Boolean(isToday && hasPrizes && (prizesData.second_prize?.length || 0) === 0);
   useEffect(() => {
+    if (isDetailsOnly) return;
     const shouldPoll = activeStatus === 'DRAWING' || (isToday && !hasPrizes && activeSlot === getSmartTodaySlot()) || isWaitingForFullPrizes;
     if (!shouldPoll) return;
 
@@ -473,7 +481,30 @@ export default function LiveResultsTabs({
       isPolling = false;
       clearInterval(interval);
     };
-  }, [activeStatus, activeSlot, activeDateStr, isToday, hasPrizes, isWaitingForFullPrizes]);
+  }, [activeStatus, activeSlot, activeDateStr, isToday, hasPrizes, isWaitingForFullPrizes, isDetailsOnly]);
+
+  // Broadcast hero tab/date/draws state to split details island and sync listeners
+  useEffect(() => {
+    if (!isHeroOnly || typeof window === 'undefined') return;
+    const payload = { activeSlot, activeDateStr, drawsList, isSyncing };
+    (window as any).__dearLiveSyncState = payload;
+    window.dispatchEvent(new CustomEvent('dearlottery:live_sync', { detail: payload }));
+  }, [isHeroOnly, activeSlot, activeDateStr, drawsList, isSyncing]);
+
+  useEffect(() => {
+    if (!isDetailsOnly || typeof window === 'undefined') return;
+    const applySync = (payload: any) => {
+      if (!payload) return;
+      if (payload.activeSlot) setActiveSlot(payload.activeSlot);
+      if (payload.activeDateStr) setActiveDateStr(payload.activeDateStr);
+      if (Array.isArray(payload.drawsList)) setDrawsList(payload.drawsList);
+      if (typeof payload.isSyncing === 'boolean') setIsSyncing(payload.isSyncing);
+    };
+    applySync((window as any).__dearLiveSyncState);
+    const onSync = (e: Event) => applySync((e as CustomEvent).detail);
+    window.addEventListener('dearlottery:live_sync', onSync);
+    return () => window.removeEventListener('dearlottery:live_sync', onSync);
+  }, [isDetailsOnly]);
 
   const declaredPrizes: PrizeData = hasPrizes ? prizesData : {};
   const firstPrize = declaredPrizes.first_prize || { series: '', number: '' };
@@ -599,6 +630,7 @@ export default function LiveResultsTabs({
 
   // Check URL query on mount for direct link handling
   useEffect(() => {
+    if (isDetailsOnly) return;
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const qDate = params.get('date');
@@ -616,7 +648,134 @@ export default function LiveResultsTabs({
         handleDateChange(qDate);
       }
     }
-  }, [todayStr]);
+  }, [todayStr, isDetailsOnly]);
+
+  const prizeDetailsSection = activeStatus === 'RESULT_OUT' ? (
+    <>
+      <div className="space-y-3 pt-1">
+        {/* Toggle Bar */}
+        <button
+          type="button"
+          onClick={() => setShowTextTables(prev => !prev)}
+          className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-3 flex items-center justify-between text-xs font-black text-slate-800 transition-colors"
+        >
+          <span>{lang === 'bn' ? '📋 ২য় থেকে ৫ম পুরস্কারের বিস্তারিত নম্বর তালিকা' : lang === 'hi' ? '📋 2nd से 5th पुरस्कार की पूरी सूची' : '📋 2nd to 5th Prize Full Winning Numbers List'}</span>
+          <span>{showTextTables ? (lang === 'bn' ? '▲ বন্ধ করুন' : lang === 'hi' ? '▲ बंद करें' : '▲ Hide') : (lang === 'bn' ? '▼ দেখুন' : lang === 'hi' ? '▼ देखें' : '▼ View')}</span>
+        </button>
+
+        {showTextTables && (
+          <div className="space-y-3 animate-in fade-in duration-200">
+            {secondPrizes.length === 0 ? (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-center space-y-1.5 shadow-2xs">
+                <div className="inline-flex items-center gap-2 bg-amber-100 text-amber-900 text-xs font-black px-3 py-1 rounded-full">
+                  <span className="w-2 h-2 rounded-full bg-amber-600 animate-ping"></span>
+                  <span>
+                    {lang === 'bn' ? '১ম পুরস্কার প্রকাশিত • বাকি প্রাইজ শিট স্ক্যান হচ্ছে' : lang === 'hi' ? '1st प्राइज घोषित • बाकी शीट स्कैन हो रही है' : '1st Prize Out • Remaining tiers scanning'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-700 font-medium">
+                  {lang === 'bn'
+                    ? '১ কোটি টাকার ১ম পুরস্কার নম্বর লাইভ হয়েছে। সরকারি ডিরেক্টরেটের সম্পূর্ণ গেজেট শিট থেকে ২য় থেকে ৫ম পুরস্কারের নম্বরসমূহ কয়েক মিনিটের মধ্যে স্বয়ংক্রিয়ভাবে আপডেট হবে।'
+                    : lang === 'hi'
+                    ? '₹1 करोड़ का प्रथम पुरस्कार लाइव हो चुका है। आधिकारिक गजट शीट से 2nd से 5th पुरस्कार के नंबर कुछ ही मिनटों में अपडेट हो जाएंगे।'
+                    : '1st Prize of ₹1 Crore is live above. Full 2nd to 5th prize tiers are being extracted from the official gazette sheet.'}
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* 2nd Prize */}
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                      <span>{lang === 'bn' ? '২য় পুরস্কার: ₹১০,০০০ (১০ জন বিজয়ী)' : lang === 'hi' ? 'द्वितीय पुरस्कार: ₹10,000 (10 विजेता)' : '2nd Prize: ₹10,000 (10 Winners)'}</span>
+                    </h4>
+                    <span className="text-[11px] text-emerald-700 font-mono font-bold">5 Digits</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {secondPrizes.map((num: string, idx: number) => (
+                      <div
+                        key={idx}
+                        className="bg-emerald-50/70 border border-emerald-200 rounded-lg py-2 text-center font-mono text-base font-black text-emerald-950 select-all"
+                      >
+                        {num}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 3rd & 4th Prize */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-2">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                      <h5 className="text-xs font-black text-slate-900">{lang === 'bn' ? '৩য় পুরস্কার: ₹৫০০' : lang === 'hi' ? 'तृतीय पुरस्कार: ₹500' : '3rd Prize: ₹500'}</h5>
+                      <span className="text-[10px] text-slate-500 font-mono">Last 4 Digits</span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {thirdPrizes.map((num: string, idx: number) => (
+                        <div key={idx} className="bg-slate-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all">
+                          {num}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-2">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                      <h5 className="text-xs font-black text-slate-900">{lang === 'bn' ? '৪র্থ পুরস্কার: ₹২৫০' : lang === 'hi' ? 'चतुर्थ पुरस्कार: ₹250' : '4th Prize: ₹250'}</h5>
+                      <span className="text-[10px] text-slate-500 font-mono">Last 4 Digits</span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {fourthPrizes.map((num: string, idx: number) => (
+                        <div key={idx} className="bg-slate-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all">
+                          {num}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5th Prize */}
+                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                    <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                      <span>{lang === 'bn' ? '৫ম পুরস্কার: ₹১২০ (১০০ জন বিজয়ী)' : lang === 'hi' ? '5वां पुरस्कार: ₹120 (100 विजेता)' : '5th Prize: ₹120 (100 Winners)'}</span>
+                    </h4>
+                    <span className="text-[11px] text-blue-700 font-mono font-bold">Last 4 Digits</span>
+                  </div>
+                  <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                    {fifthPrizes.map((num: string, idx: number) => (
+                      <div
+                        key={idx}
+                        className="bg-slate-50 hover:bg-amber-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all transition-colors"
+                      >
+                        {num}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 7. Historical Win & Pattern Intelligence Card (Below All Results) */}
+      {firstPrizeHistory && (
+        <HistoricalIntelligenceCard history={firstPrizeHistory} />
+      )}
+    </>
+  ) : null;
+
+  if (isDetailsOnly) {
+    if (!prizeDetailsSection) return null;
+    return (
+      <div className="space-y-3 sm:space-y-3.5 max-w-[557px] mx-auto mt-3 sm:mt-4">
+        {prizeDetailsSection}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 sm:space-y-3.5 max-w-[557px] mx-auto">
@@ -1062,119 +1221,7 @@ export default function LiveResultsTabs({
             </button>
           </div>
 
-          <div className="space-y-3 pt-1">
-            {/* Toggle Bar */}
-            <button
-              type="button"
-              onClick={() => setShowTextTables(prev => !prev)}
-              className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2 px-3 flex items-center justify-between text-xs font-black text-slate-800 transition-colors"
-            >
-              <span>{lang === 'bn' ? '📋 ২য় থেকে ৫ম পুরস্কারের বিস্তারিত নম্বর তালিকা' : lang === 'hi' ? '📋 2nd से 5th पुरस्कार की पूरी सूची' : '📋 2nd to 5th Prize Full Winning Numbers List'}</span>
-              <span>{showTextTables ? (lang === 'bn' ? '▲ বন্ধ করুন' : lang === 'hi' ? '▲ बंद करें' : '▲ Hide') : (lang === 'bn' ? '▼ দেখুন' : lang === 'hi' ? '▼ देखें' : '▼ View')}</span>
-            </button>
-
-            {showTextTables && (
-              <div className="space-y-3 animate-in fade-in duration-200">
-                {secondPrizes.length === 0 ? (
-                  <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-center space-y-1.5 shadow-2xs">
-                    <div className="inline-flex items-center gap-2 bg-amber-100 text-amber-900 text-xs font-black px-3 py-1 rounded-full">
-                      <span className="w-2 h-2 rounded-full bg-amber-600 animate-ping"></span>
-                      <span>
-                        {lang === 'bn' ? '১ম পুরস্কার প্রকাশিত • বাকি প্রাইজ শিট স্ক্যান হচ্ছে' : lang === 'hi' ? '1st प्राइज घोषित • बाकी शीट स्कैन हो रही है' : '1st Prize Out • Remaining tiers scanning'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-700 font-medium">
-                      {lang === 'bn'
-                        ? '১ কোটি টাকার ১ম পুরস্কার নম্বর লাইভ হয়েছে। সরকারি ডিরেক্টরেটের সম্পূর্ণ গেজেট শিট থেকে ২য় থেকে ৫ম পুরস্কারের নম্বরসমূহ কয়েক মিনিটের মধ্যে স্বয়ংক্রিয়ভাবে আপডেট হবে।'
-                        : lang === 'hi'
-                        ? '₹1 करोड़ का प्रथम पुरस्कार लाइव हो चुका है। आधिकारिक गजट शीट से 2nd से 5th पुरस्कार के नंबर कुछ ही मिनटों में अपडेट हो जाएंगे।'
-                        : '1st Prize of ₹1 Crore is live above. Full 2nd to 5th prize tiers are being extracted from the official gazette sheet.'}
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                {/* 2nd Prize */}
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs space-y-2">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                    <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
-                      <span>{lang === 'bn' ? '২য় পুরস্কার: ₹১০,০০০ (১০ জন বিজয়ী)' : lang === 'hi' ? 'द्वितीय पुरस्कार: ₹10,000 (10 विजेता)' : '2nd Prize: ₹10,000 (10 Winners)'}</span>
-                    </h4>
-                    <span className="text-[11px] text-emerald-700 font-mono font-bold">5 Digits</span>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    {secondPrizes.map((num: string, idx: number) => (
-                      <div
-                        key={idx}
-                        className="bg-emerald-50/70 border border-emerald-200 rounded-lg py-2 text-center font-mono text-base font-black text-emerald-950 select-all"
-                      >
-                        {num}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 3rd & 4th Prize */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-2">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                      <h5 className="text-xs font-black text-slate-900">{lang === 'bn' ? '৩য় পুরস্কার: ₹৫০০' : lang === 'hi' ? 'तृतीय पुरस्कार: ₹500' : '3rd Prize: ₹500'}</h5>
-                      <span className="text-[10px] text-slate-500 font-mono">Last 4 Digits</span>
-                    </div>
-                    <div className="grid grid-cols-5 gap-1.5">
-                      {thirdPrizes.map((num: string, idx: number) => (
-                        <div key={idx} className="bg-slate-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all">
-                          {num}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-2">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                      <h5 className="text-xs font-black text-slate-900">{lang === 'bn' ? '৪র্থ পুরস্কার: ₹২৫০' : lang === 'hi' ? 'चतुर्थ पुरस्कार: ₹250' : '4th Prize: ₹250'}</h5>
-                      <span className="text-[10px] text-slate-500 font-mono">Last 4 Digits</span>
-                    </div>
-                    <div className="grid grid-cols-5 gap-1.5">
-                      {fourthPrizes.map((num: string, idx: number) => (
-                        <div key={idx} className="bg-slate-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all">
-                          {num}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* 5th Prize */}
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs space-y-2">
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                    <h4 className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                      <span>{lang === 'bn' ? '৫ম পুরস্কার: ₹১২০ (১০০ জন বিজয়ী)' : lang === 'hi' ? '5वां पुरस्कार: ₹120 (100 विजेता)' : '5th Prize: ₹120 (100 Winners)'}</span>
-                    </h4>
-                    <span className="text-[11px] text-blue-700 font-mono font-bold">Last 4 Digits</span>
-                  </div>
-                  <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
-                    {fifthPrizes.map((num: string, idx: number) => (
-                      <div
-                        key={idx}
-                        className="bg-slate-50 hover:bg-amber-50 border border-slate-200 rounded py-1.5 text-center font-mono text-xs font-bold text-slate-900 select-all transition-colors"
-                      >
-                        {num}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                </>
-                )}
-              </div>
-            )}
-          </div>
-        
-          {/* 7. Historical Win & Pattern Intelligence Card (Below All Results) */}
-          {firstPrizeHistory && (
-            <HistoricalIntelligenceCard history={firstPrizeHistory} />
-          )}
+          {!isHeroOnly && prizeDetailsSection}
         </>
       )}
 

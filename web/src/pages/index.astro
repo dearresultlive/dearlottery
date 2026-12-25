@@ -105,9 +105,17 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
       </p>
     </header>
 
-    {/* 1. TOP VIEWPORT: Instant Live Result Tabs & 1st Prize Number (Zero clutter above fold for mobile users) */}
+    {/* 1. TOP VIEWPORT: Instant Live Result Tabs, 1st Prize Number & Gazette Sheet (Zero clutter above fold for mobile users) */}
     <section id="results">
-      <LiveResultsTabs client:load draws={clientDraws} yesterdayDraws={clientYesterdayDraws} todayDateStr={todayDateStr} />
+      <LiveResultsTabs client:load draws={clientDraws} yesterdayDraws={clientYesterdayDraws} todayDateStr={todayDateStr} section="hero" />
+    </section>
+
+    {/* Display Advertisement (Placed right after Gazette Sheet & Share bar for higher viewability without blocking hero) */}
+    <AdBanner />
+
+    {/* 1b. Declared 2nd-5th Prize Tables & Historical Intelligence (Synced with tabs above) */}
+    <section id="prize-details" class="!mt-0">
+      <LiveResultsTabs client:load draws={clientDraws} yesterdayDraws={clientYesterdayDraws} todayDateStr={todayDateStr} section="details" />
     </section>
 
     {/* 2. Instant Slim Ticket Checker (Hydrated When Scrolled Into View) */}
@@ -117,7 +125,6 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
 
     {/* Official Telegram Channel Join CTA */}
     <TelegramBanner />
-    <AdBanner />
 
     
     {/* Quick Target Numbers / Common Middle Prediction Teaser */}

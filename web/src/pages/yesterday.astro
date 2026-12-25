@@ -95,7 +95,15 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600,
 
     {/* Results Viewport */}
     <section id="results">
-      <LiveResultsTabs client:load draws={clientYesterdayDraws} yesterdayDraws={clientOlderDraws} todayDateStr={yesterdayDateStr} isYesterdayPage={true} />
+      <LiveResultsTabs client:load draws={clientYesterdayDraws} yesterdayDraws={clientOlderDraws} todayDateStr={yesterdayDateStr} isYesterdayPage={true} section="hero" />
+    </section>
+
+    {/* Display Advertisement (300x250 CLS-safe, right below Gazette Sheet & Share bar) */}
+    <AdBanner />
+
+    {/* Declared 2nd-5th Prize Tables & Historical Intelligence */}
+    <section id="prize-details" class="!mt-0">
+      <LiveResultsTabs client:load draws={clientYesterdayDraws} yesterdayDraws={clientOlderDraws} todayDateStr={yesterdayDateStr} isYesterdayPage={true} section="details" />
     </section>
 
     {/* Fast Ticket Checker Scoped to Yesterday */}
@@ -105,9 +113,6 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600,
 
     {/* Official WhatsApp & Telegram Channels Join CTA */}
     <TelegramBanner />
-
-    {/* Display Advertisement (300x250 CLS-safe) */}
-    <AdBanner />
 
     {/* High-Intent Internal Navigation CTAs */}
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 text-center text-xs">

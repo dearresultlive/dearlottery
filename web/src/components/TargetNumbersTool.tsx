@@ -13,13 +13,17 @@ interface TargetNumbersToolProps {
   initialMatrix?: Array<{ digit: string; position: number; count: number }>;
   initialHot?: Array<{ ticket_number: string; occurrences: number; last_seen_date?: string }>;
   initialCold?: Array<{ ticket_number: string; occurrences: number; last_seen_date?: string }>;
+  section?: 'full' | 'board' | 'hub';
 }
 
 export default function TargetNumbersTool({
   initialMatrix = [],
   initialHot = [],
-  initialCold = []
+  initialCold = [],
+  section = 'full'
 }: TargetNumbersToolProps) {
+  const showBoard = section !== 'hub';
+  const showHub = section !== 'board';
   const { lang } = useLanguage();
   const upcomingDraw = useMemo(() => getNextUpcomingDraw(), []);
   const [selectedSlot, setSelectedSlot] = useState<'1PM' | '6PM' | '8PM'>(upcomingDraw.slot);
@@ -149,6 +153,8 @@ export default function TargetNumbersTool({
 
   return (
     <div className="space-y-4">
+      {showBoard && (
+      <>
       {/* ========================================================================= */}
       {/* 1. HERO TARGET BOARD                                                      */}
       {/* ========================================================================= */}
@@ -318,7 +324,11 @@ export default function TargetNumbersTool({
           </div>
         </div>
       </div>
+      </>
+      )}
 
+      {showHub && (
+      <>
       {/* ========================================================================= */}
       {/* 2. UNIFIED STATISTICAL INTELLIGENCE HUB (CLEAN TABBED DESIGN)             */}
       {/* ========================================================================= */}
@@ -608,6 +618,8 @@ export default function TargetNumbersTool({
           )}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 }
