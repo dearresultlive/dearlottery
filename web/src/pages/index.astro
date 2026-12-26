@@ -42,9 +42,9 @@ const activeModIso = activeSchemaDraw?.id?.includes('8PM')
 // Protects Cloudflare edge from 100k+ surges while delivering results within 5 seconds of release
 const istHour = istNow.getHours();
 const istMin = istNow.getMinutes();
-// Live draw windows: 12:55 PM - 1:20 PM, 5:55 PM - 6:20 PM, 7:55 PM - 8:20 PM IST
+// Live draw windows: 12:50 PM - 1:20 PM, 5:55 PM - 6:20 PM, 7:55 PM - 8:20 PM IST
 const isLiveDrawWindow = 
-  (istHour === 12 && istMin >= 55) || (istHour === 13 && istMin <= 20) ||
+  (istHour === 12 && istMin >= 50) || (istHour === 13 && istMin <= 20) ||
   (istHour === 17 && istMin >= 55) || (istHour === 18 && istMin <= 20) ||
   (istHour === 19 && istMin >= 55) || (istHour === 20 && istMin <= 20);
 
@@ -60,7 +60,7 @@ if (isLiveDrawWindow) {
 // Preload the active LCP image above-the-fold for instant Core Web Vitals (<1.5s LCP)
 const totalMinutes = istHour * 60 + istMin;
 const hasTodayDeclared = (draws || []).some(d => Boolean(d.parsed_data?.prizes?.first_prize?.number || d.prizes?.first_prize?.number));
-const isMorningEmpty = totalMinutes < 765 && !hasTodayDeclared;
+const isMorningEmpty = totalMinutes < 770 && !hasTodayDeclared;
 const lcpDate = isMorningEmpty ? yesterdayDateStr : todayDateStr;
 const lcpSlot = isMorningEmpty ? '8pm' : (totalMinutes >= 1170 ? '8pm' : totalMinutes >= 1050 ? '6pm' : '1pm');
 const lcpPreloadUrl = `/results/${lcpDate}/${lcpSlot}.avif`;

@@ -81,20 +81,28 @@ export default function LiveResultsTabs({
     Boolean(d.parsed_data?.prizes?.first_prize?.number || d.prizes?.first_prize?.number)
   );
 
+  // Morning Mode window: 12:00 AM to 12:49 PM IST (770 min) when no today draw is declared yet
+  const isMorningWindow = (totalMin: number, todayDeclared: boolean) =>
+    !initialSlot && !isYesterdayPage && totalMin < 770 && !todayDeclared;
+
   // Immediate SSR/Mount slot calculation - Prevents slot flipping & double-fetch
   const computeInitialSlot = (): '1PM' | '6PM' | '8PM' => {
     if (initialSlot) return initialSlot;
     if (isYesterdayPage) return '8PM';
     const ist = getISTNow();
     const totalMin = ist.getHours() * 60 + ist.getMinutes();
+    if (isMorningWindow(totalMin, hasInitialTodayResults)) return '8PM';
     if (totalMin >= 1170) return '8PM'; // 7:30 PM onwards
     if (totalMin >= 1050) return '6PM'; // 5:30 PM to 7:30 PM
-    return '1PM'; // 12:00 AM to 5:30 PM (focus on 1PM upcoming or declared)
+    return '1PM'; // 12:50 PM to 5:30 PM (focus on 1PM countdown or declared result)
   };
 
   const computeInitialDate = (): string => {
     if (initialSlot) return todayDateStr || getISTDateString();
     if (isYesterdayPage) return todayDateStr || yesterdayDateStr;
+    const ist = getISTNow();
+    const totalMin = ist.getHours() * 60 + ist.getMinutes();
+    if (isMorningWindow(totalMin, hasInitialTodayResults)) return yesterdayDateStr;
     return todayDateStr || getISTDateString();
   };
 
@@ -192,7 +200,11 @@ export default function LiveResultsTabs({
     const min = istNow.getMinutes();
     const totalMin = hour * 60 + min;
 
-    if (totalMin >= 1170) {
+    if (totalMin < 770 && !hasTodayResults) {
+      // 12:00 AM to 12:49 PM: keep yesterday's 8PM sheet visible until 12:50 PM countdown
+      setActiveDateStr(yesterdayDateStr);
+      setActiveSlot('8PM');
+    } else if (totalMin >= 1170) {
       // 7:30 PM onwards: focus on 8PM
       setActiveDateStr(todayStr);
       setActiveSlot('8PM');
@@ -201,11 +213,11 @@ export default function LiveResultsTabs({
       setActiveDateStr(todayStr);
       setActiveSlot('6PM');
     } else {
-      // 12:00 AM to 5:30 PM: focus on 1PM (Today's upcoming morning draw or declared result)
+      // 12:50 PM to 5:30 PM: focus on 1PM (countdown from 12:50 PM or declared result)
       setActiveDateStr(todayStr);
       setActiveSlot('1PM');
     }
-  }, [hasTodayResults, isYesterdayPage, initialSlot, todayDateStr, todayStr, isDetailsOnly]);
+  }, [hasTodayResults, isYesterdayPage, initialSlot, todayDateStr, todayStr, yesterdayDateStr, isDetailsOnly]);
 
   // Auto-transition to current drawing slot when draw time arrives without manual refresh
   useEffect(() => {
@@ -217,8 +229,8 @@ export default function LiveResultsTabs({
       const min = istNow.getMinutes();
       const totalMin = hour * 60 + min;
 
-      // 1. At 12:45 PM (765 min), automatically switch from Morning Mode (yesterday 8PM) to Today's 1:00 PM Live Countdown!
-      if (totalMin >= 765 && totalMin < 1050) {
+      // 1. At 12:50 PM (770 min), automatically switch from Morning Mode (yesterday 8PM) to Today's 1:00 PM Live Countdown!
+      if (totalMin >= 770 && totalMin < 1050) {
         if (activeDateStr === yesterdayDateStr && !userOverrodeRef.current) {
           setActiveDateStr(todayStr);
           setActiveSlot('1PM');
@@ -640,8 +652,15 @@ export default function LiveResultsTabs({
         const url = new URL(window.location.href);
         url.searchParams.delete('date');
         window.history.replaceState({}, '', url.toString());
-        setActiveDateStr(todayStr);
-        setActiveSlot(getSmartTodaySlot());
+        const ist = getISTNow();
+        const totalMin = ist.getHours() * 60 + ist.getMinutes();
+        if (totalMin < 770 && !hasTodayResults) {
+          setActiveDateStr(yesterdayDateStr);
+          setActiveSlot('8PM');
+        } else {
+          setActiveDateStr(todayStr);
+          setActiveSlot(getSmartTodaySlot());
+        }
         return;
       }
       if (qDate && qDate !== todayStr && /^\d{4}-\d{2}-\d{2}$/.test(qDate)) {
@@ -790,17 +809,23 @@ export default function LiveResultsTabs({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-black text-amber-950 text-xs sm:text-sm tracking-tight">
-                  {lang === 'bn' 
-                    ? `গতরাতের (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} ফলাফল শিট`
-                    : lang === 'hi'
-                    ? `कल रात (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} परिणाम शीट`
-                    : `Last Night's (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} Official Result`}
+                  {activeSlot === '8PM'
+                    ? (lang === 'bn'
+                        ? `গতরাতের (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} ফলাফল শিট`
+                        : lang === 'hi'
+                        ? `कल रात (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} परिणाम शीट`
+                        : `Last Night's (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} Official Result`)
+                    : (lang === 'bn'
+                        ? `গতকালের (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} ফলাফল শিট`
+                        : lang === 'hi'
+                        ? `कल (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} परिणाम शीट`
+                        : `Yesterday's (${yesterdayDateStr.split('-').reverse().join('/')}) ${currentSlotInfo.time} Official Result`)}
                 </span>
                 <span className="bg-emerald-100 text-emerald-800 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-300 uppercase tracking-wider shadow-2xs">
                   {lang === 'bn' ? 'সর্বশেষ অফিশিয়াল রেজাল্ট' : lang === 'hi' ? 'नवीनतम परिणाम' : 'Latest Declared'}
                 </span>
               </div>
-              <span className="text-[11px] text-slate-600 font-medium block mt-0.5">
+              <span suppressHydrationWarning className="text-[11px] text-slate-600 font-medium block mt-0.5">
                 {lang === 'bn'
                   ? `আজকের (${todayStr.split('-').reverse().join('/')}) ১ম ড্র দুপুর ১:০০ টায় • শুরু হতে বাকি: ${upcoming1pmCountdown.hours > 0 ? `${upcoming1pmCountdown.hours}ঘণ্টা ` : ''}${upcoming1pmCountdown.minutes}মিনিট ${upcoming1pmCountdown.seconds}সেকেন্ড`
                   : lang === 'hi'
