@@ -8,6 +8,7 @@ interface Props {
   title?: string;
   description?: string;
   drawDate?: string;
+  imageDate?: string;
   drawTime?: string;
   winningNumbers?: {
     firstPrize?: string;
@@ -24,7 +25,7 @@ interface Props {
   };
 }
 
-const { title, description, drawDate, drawTime, winningNumbers, faqItems, lastModified, preloadImage } = Astro.props;
+const { title, description, drawDate, imageDate, drawTime, winningNumbers, faqItems, lastModified, preloadImage } = Astro.props;
 const currentPath = Astro.url.pathname;
 const isHomeActive = currentPath === '/' || (currentPath.startsWith('/results') && !currentPath.includes('yesterday'));
 const isLuckyActive = currentPath === '/lucky-ticket' || currentPath === '/demo';
@@ -39,6 +40,7 @@ const isMoreActive = currentPath === '/analytics' || currentPath === '/yesterday
     title={title}
     description={description}
     drawDate={drawDate}
+    imageDate={imageDate}
     drawTime={drawTime}
     winningNumbers={winningNumbers}
     faqItems={faqItems}

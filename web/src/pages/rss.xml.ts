@@ -44,20 +44,7 @@ export const GET: APIRoute = async ({ request }) => {
     }
   }
 
-  // 2. If today's upcoming draws aren't in live_draws yet, add today's upcoming slot placeholders
-  for (const slotKey of ['1pm', '6pm', '8pm']) {
-    const slotHour = slotKey === '1pm' ? '1:00 PM' : slotKey === '6pm' ? '6:00 PM' : '8:00 PM';
-    const existing = items.find(i => i.link === `${host}/results/${today}/${slotKey}`);
-    if (!existing) {
-      items.unshift({
-        title: `Dear Lottery Result Today ${slotHour} Live - ${today} (লটারি সংবাদ / डियर लॉटरी)`,
-        link: `${host}/results/${today}/${slotKey}`,
-        description: `Official Dear Lottery Sambad result for today's ${slotHour} draw (${today}). Watch live countdown and instant ticket checking.`,
-        pubDate: new Date().toUTCString(),
-        guid: `${host}/results/${today}/${slotKey}#upcoming`
-      });
-    }
-  }
+  // Feed strictly lists declared official draws (avoids thin placeholder URLs competing with '/')
 
   const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">

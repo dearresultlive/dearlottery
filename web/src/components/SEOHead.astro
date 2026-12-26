@@ -4,6 +4,7 @@ interface Props {
   description?: string;
   canonicalUrl?: string;
   drawDate?: string;
+  imageDate?: string;
   drawTime?: string;
   winningNumbers?: {
     firstPrize?: string;
@@ -25,6 +26,7 @@ const {
   description = "Check official Dear Lottery Sambad results today for 1:00 PM, 6:00 PM, and 8:00 PM draws live. Fast sub-300ms ticket checker, 1st prize ₹1 Crore winning numbers, and hot/cold number frequency.",
   canonicalUrl,
   drawDate = new Date().toISOString().slice(0, 10),
+  imageDate,
   drawTime,
   winningNumbers,
   faqItems,
@@ -49,19 +51,21 @@ const now = new Date();
 const rawPublished = `${drawDate}T${pubHour}`;
 const parsedPubTime = new Date(rawPublished).getTime();
 // Guard against future publication dates (prohibited by Google Search Console guidelines)
+const pubTimestamp = (!isNaN(parsedPubTime) && parsedPubTime <= now.getTime()) ? parsedPubTime : now.getTime();
 const datePublished = (!isNaN(parsedPubTime) && parsedPubTime <= now.getTime()) 
   ? rawPublished 
   : now.toISOString();
 
 const rawModified = lastModified || `${drawDate}T20:15:00+05:30`;
 const parsedModTime = new Date(rawModified).getTime();
-const dateModified = (!isNaN(parsedModTime) && parsedModTime <= now.getTime())
+const dateModified = (!isNaN(parsedModTime) && parsedModTime <= now.getTime() && parsedModTime >= pubTimestamp)
   ? rawModified
   : datePublished;
 
 // 1. JSON-LD NewsArticle Schema with Compliant Image Metadata
-const articleImage = isResultPage && drawDate && drawTime
-  ? `https://dearresultlive.in/results/${drawDate}/${drawTime.toLowerCase().replace(/[^0-9a-z]/g, '')}.jpg`
+const resolvedImageDate = imageDate || drawDate;
+const articleImage = isResultPage && resolvedImageDate && drawTime
+  ? `https://dearresultlive.in/results/${resolvedImageDate}/${drawTime.toLowerCase().replace(/[^0-9a-z]/g, '')}.jpg`
   : 'https://dearresultlive.in/og-image.jpg?v=2';
 
 const lotterySchema = {

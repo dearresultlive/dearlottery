@@ -72,9 +72,10 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
 ---
 
 <Layout
-  title={`Dear Lottery Result Today ${todayFormatted} (1PM, 6PM, 8PM) | Dear Result Live`}
-  description={`Dear Lottery Result Today (${todayFormatted}) live on Dear Result Live (Lottery Sambad). Check 1:00 PM Morning, 6:00 PM Day & 8:00 PM Night 1st Prize ₹1 Crore winning numbers, full prize table & official gazette PDF/JPG.`}
-  drawDate={schemaImgDate || todayDateStr}
+  title={`Dear Lottery Result Today ${todayFormatted} Live (1PM, 6PM, 8PM) • ডিয়ার লটারি রেজাল্ট | Lottery Sambad`}
+  description={`Dear Lottery Result Today (${todayFormatted}) live on Dear Result Live (লটারি সংবাদ). আজকের ডিয়ার লটারি রেজাল্ট ১:০০ PM, ৬:০০ PM ও ৮:০০ PM লাইভ শিট, ১ম পুরস্কার ₹১ কোটি বিজয়ী নম্বর ও গেজেট PDF দেখুন।`}
+  drawDate={todayDateStr}
+  imageDate={schemaImgDate || todayDateStr}
   drawTime={schemaImgTime}
   winningNumbers={activeWinningTicket ? { firstPrize: activeWinningTicket } : undefined}
   lastModified={activeModIso}
@@ -82,7 +83,7 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
 >
   <div class="max-w-[620px] md:max-w-2xl lg:max-w-3xl mx-auto px-2.5 sm:px-4 py-2 sm:py-4 space-y-3 sm:space-y-4">
     
-    {/* Compact Above-the-Fold Semantic H1 Header (Clean Single-Language SSR for Strong SEO Signal) */}
+    {/* Compact Above-the-Fold Semantic H1 Header (Clean SSR English + Natural Bengali Subline for CTR) */}
     <header class="bg-gradient-to-r from-blue-50 via-white to-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 text-center shadow-2xs">
       <h1
         id="status-title"
@@ -96,12 +97,12 @@ const schemaImgTime = (activeSchemaDraw as any)?.is_verified_local ? activeDrawT
       </h1>
       <p
         data-lang-swap
-        data-en="Official Nagaland & Sikkim Lottery Sambad 1st Prize ₹1 Crore, all prize tables & Gazette sheet on Dear Result Live."
+        data-en="আজকের ডিয়ার লটারি রেজাল্ট ও লটারি সংবাদ • Official Nagaland & Sikkim 1st Prize ₹1 Crore live result & Gazette sheet."
         data-bn="ডিয়ার রেজাল্ট লাইভ-এ নাগাল্যান্ড ও সিকিম লটারি সংবাদ ১ম পুরস্কার ১ কোটি ও অফিসিয়াল গেজেট শিট সরাসরি দেখুন।"
         data-hi="डियर रिजल्ट लाइव पर नागालैंड व सिक्किम लॉटरी संबाद प्रथम पुरस्कार ₹1 करोड़ एवं गजट शीट लाइव देखें।"
         class="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-snug"
       >
-        Official Nagaland &amp; Sikkim Lottery Sambad 1st Prize ₹1 Crore, all prize tables &amp; Gazette sheet on Dear Result Live.
+        আজকের ডিয়ার লটারি রেজাল্ট ও লটারি সংবাদ • Official Nagaland &amp; Sikkim 1st Prize ₹1 Crore live result &amp; Gazette sheet.
       </p>
     </header>
 
