@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useLanguage } from '../lib/i18n';
 import { getISTDateString, getNextUpcomingDraw } from '../lib/lottery-utils';
+import { SLOT_TARGET_SEEDS } from '../lib/target-seeds';
 import {
   getTopFrequentEndings,
   getTopFrequentMiddles,
@@ -9,18 +10,27 @@ import {
   getCalculatedDigitFrequencyMatrix
 } from '../lib/history-analytics';
 
+export interface LatestMatchSummary {
+  displayDate: string;
+  slotLabel: string;
+  totalMatched: number;
+  samplePreview: string;
+}
+
 interface TargetNumbersToolProps {
   initialMatrix?: Array<{ digit: string; position: number; count: number }>;
   initialHot?: Array<{ ticket_number: string; occurrences: number; last_seen_date?: string }>;
   initialCold?: Array<{ ticket_number: string; occurrences: number; last_seen_date?: string }>;
   section?: 'full' | 'board' | 'hub';
+  latestMatch?: LatestMatchSummary | null;
 }
 
 export default function TargetNumbersTool({
   initialMatrix = [],
   initialHot = [],
   initialCold = [],
-  section = 'full'
+  section = 'full',
+  latestMatch = null
 }: TargetNumbersToolProps) {
   const showBoard = section !== 'hub';
   const showHub = section !== 'board';
@@ -80,27 +90,7 @@ export default function TargetNumbersTool({
 
   // Statistical patterns derived from 5,478 official Dear Lottery gazette draws (2021–2026)
   const slotData = useMemo(() => {
-    const slotSeeds: Record<string, { middles: string[]; endings: string[]; series: string[]; name: string }> = {
-      '1PM': {
-        name: 'Morning (দুপুর ১:০০)',
-        middles: ['14', '49', '88', '74', '36', '40'],
-        endings: ['21', '66', '19', '92', '44', '16'],
-        series: ['90C', '21H', '53G', '19J', '30J']
-      },
-      '6PM': {
-        name: 'Day (সন্ধ্যা ৬:০০)',
-        middles: ['14', '93', '82', '91', '21', '92'],
-        endings: ['03', '21', '66', '95', '75', '83'],
-        series: ['57K', '23E', '74E', '29G', '41J']
-      },
-      '8PM': {
-        name: 'Night (রাত ৮:০০)',
-        middles: ['14', '71', '82', '49', '93', '68'],
-        endings: ['21', '66', '51', '20', '90', '95'],
-        series: ['27B', '44C', '39A', '71A', '20D']
-      }
-    };
-    return slotSeeds[selectedSlot] || slotSeeds['1PM'];
+    return SLOT_TARGET_SEEDS[selectedSlot] || SLOT_TARGET_SEEDS['1PM'];
   }, [selectedSlot]);
 
   // Copy helper with haptic feedback
@@ -322,6 +312,30 @@ export default function TargetNumbersTool({
               </div>
             )}
           </div>
+
+          {latestMatch && (
+            <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <a
+                href="#target-match-history"
+                className="text-emerald-950 font-bold hover:underline flex items-center gap-1.5 min-w-0"
+              >
+                <span>✅</span>
+                <span className="truncate">
+                  {lang === 'bn'
+                    ? `গত ড্র (${latestMatch.displayDate} ${latestMatch.slotLabel}): ${latestMatch.totalMatched}টি প্রাইজ মিলেছে (${latestMatch.samplePreview})`
+                    : lang === 'hi'
+                    ? `पिछला ड्रॉ (${latestMatch.displayDate} ${latestMatch.slotLabel}): ${latestMatch.totalMatched} इनाम मैच (${latestMatch.samplePreview})`
+                    : `Latest Draw (${latestMatch.displayDate} ${latestMatch.slotLabel}): ${latestMatch.totalMatched} prizes matched (${latestMatch.samplePreview})`}
+                </span>
+              </a>
+              <a
+                href="/"
+                className="bg-emerald-700 hover:bg-emerald-800 text-white font-black text-[10px] px-2.5 py-1 rounded-lg whitespace-nowrap transition-all flex-shrink-0"
+              >
+                {lang === 'bn' ? 'হোমপেজ রেজাল্ট ➔' : lang === 'hi' ? 'होम रिजल्ट ➔' : 'Live Result (Home) ➔'}
+              </a>
+            </div>
+          )}
         </div>
       </div>
       </>

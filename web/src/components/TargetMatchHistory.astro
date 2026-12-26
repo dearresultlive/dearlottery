@@ -1,0 +1,130 @@
+---
+import type { DrawTargetMatchRecord } from '../lib/target-matches';
+
+interface Props {
+  matches: DrawTargetMatchRecord[];
+  todayFormatted: string;
+}
+
+const { matches = [], todayFormatted } = Astro.props;
+const totalMatchedCount = matches.reduce((sum, m) => sum + m.totalMatched, 0);
+---
+
+{matches.length > 0 && (
+  <section
+    id="target-match-history"
+    class="bg-white border border-emerald-200/90 rounded-2xl p-3.5 sm:p-5 shadow-xs space-y-3.5"
+  >
+    {/* Section Header */}
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+      <div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-900 border border-emerald-300/70 text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
+            <span>✅</span>
+            <span class="lang-en">Verified Gazette Match Log</span>
+            <span class="lang-bn">আসল গেজেট ম্যাচ রেকর্ড</span>
+            <span class="lang-hi">सत्यापित गजट मैच रिकॉर्ड</span>
+          </span>
+          <span class="text-[11px] font-bold text-slate-500">
+            Last {matches.length} Official Draws
+          </span>
+        </div>
+
+        <h2 class="text-sm sm:text-base font-black text-slate-900 mt-1 leading-snug">
+          <span class="lang-en">How Many Target Numbers Matched in Recent Official Draws ({totalMatchedCount} Hits)</span>
+          <span class="lang-bn">বিগত {matches.length}টি ড্র-তে টার্গেট নম্বর থেকে কতগুলো আসল নম্বর মিলেছিল ({totalMatchedCount}টি ম্যাচ)</span>
+          <span class="lang-hi">पिछले {matches.length} ड्रॉ में टारगेट नंबर से कितने नंबर मैच हुए ({totalMatchedCount} मैच)</span>
+        </h2>
+        <p class="text-[11px] text-slate-600 mt-0.5">
+          <span class="lang-en">Real winning tickets from 1st–5th prizes matching the Hot Middles &amp; Endings above. Verify full sheets on our homepage.</span>
+          <span class="lang-bn">উপরের হট মিডিল ও এন্ডিং নম্বরগুলোর সাথে ১ম–৫ম পুরস্কারের যে নম্বরগুলো আসলেই মিলেছে (তারিখসহ) — সম্পূর্ণ শিট দেখতে হোমপেজে যান।</span>
+          <span class="lang-hi">ऊपर दिए गए हॉट मिडिल और एंडिंग से 1st–5th पुरस्कार में मैच हुए असली नंबर — पूरी शीट होमपेज पर देखें।</span>
+        </p>
+      </div>
+
+      <a
+        href="/"
+        class="inline-flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white font-black text-xs px-3.5 py-2 rounded-xl shadow-xs transition-all active:scale-95 whitespace-nowrap flex-shrink-0"
+      >
+        <span>🏠</span>
+        <span class="lang-en">Check Today's Result ({todayFormatted}) ➔</span>
+        <span class="lang-bn">আজকের লাইভ রেজাল্ট দেখুন ➔</span>
+        <span class="lang-hi">आज का लाइव रिजल्ट देखें ➔</span>
+      </a>
+    </div>
+
+    {/* Compact Grid of Recent Draw Match Cards */}
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {matches.map((m) => (
+        <div class="bg-slate-50/80 border border-slate-200/90 rounded-xl p-3 flex flex-col justify-between gap-2 hover:border-emerald-300 transition-colors">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-black text-slate-900 block">
+                {m.displayDate} • {m.slotLabel}
+              </span>
+              <span class="text-[10px] text-slate-500 font-semibold block">
+                1st Prize: <strong class="font-mono text-slate-700">{m.firstPrizeWinner}</strong>
+              </span>
+            </div>
+            <span class="bg-emerald-600 text-white text-[10px] font-black px-2 py-1 rounded-lg whitespace-nowrap shadow-2xs">
+              {m.totalMatched} Matched
+            </span>
+          </div>
+
+          <div class="flex flex-wrap gap-1.5">
+            {m.sampleHits.map((hit) => (
+              <span
+                class={`inline-flex items-center gap-1 font-mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${
+                  hit.tier === '1st'
+                    ? 'bg-amber-100 text-amber-950 border-amber-400 font-black'
+                    : hit.tier === '2nd'
+                    ? 'bg-emerald-100 text-emerald-950 border-emerald-300'
+                    : 'bg-white text-slate-800 border-slate-200'
+                }`}
+              >
+                <span class="text-[9px] uppercase font-sans text-slate-500">{hit.tier}:</span>
+                <span>{hit.ticket}</span>
+              </span>
+            ))}
+          </div>
+
+          <div class="pt-1 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
+            <a
+              href={`/results/${m.dateStr}/${m.slot.toLowerCase()}`}
+              class="text-slate-600 hover:text-blue-700 font-bold hover:underline"
+            >
+              Gazette ({m.displayDate})
+            </a>
+            <a
+              href="/"
+              class="text-blue-700 hover:text-blue-900 font-black hover:underline flex items-center gap-1"
+            >
+              <span>Dear Lottery Result Today</span>
+              <span>➔</span>
+            </a>
+          </div>
+        </div>
+      ))}
+    </div>
+
+    {/* Bottom Funnel CTA to Homepage */}
+    <div class="bg-gradient-to-r from-blue-50 via-white to-emerald-50 border border-blue-200 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2.5">
+      <div class="text-center sm:text-left">
+        <p class="text-xs font-black text-slate-900">
+          <span class="lang-en">Want to verify today's 1:00 PM, 6:00 PM &amp; 8:00 PM official Gazette sheets live?</span>
+          <span class="lang-bn">আজকের ১:০০ PM, ৬:০০ PM ও ৮:০০ PM-এর সম্পূর্ণ অফিসিয়াল রেজাল্ট শিট ও টিকিট নম্বর মিলাতে হোমপেজে যান!</span>
+          <span class="lang-hi">आज के 1:00 PM, 6:00 PM और 8:00 PM के लाइव रिजल्ट और गजट शीट होमपेज पर देखें!</span>
+        </p>
+        <p class="text-[10px] text-slate-500 mt-0.5">
+          * বিগত সরকারি গেজেট ডেটা বিশ্লেষণ থেকে প্রাপ্ত প্রকৃত ম্যাচ সংখ্যা — এটি কোনো নিশ্চিত পূর্বাভাস নয়।
+        </p>
+      </div>
+      <a
+        href="/"
+        class="bg-blue-700 hover:bg-blue-800 text-white font-black text-xs px-4 py-2 rounded-xl shadow-xs transition-all active:scale-95 whitespace-nowrap"
+      >
+        Dear Lottery Result Today (Home) ➔
+      </a>
+    </div>
+  </section>
+)}

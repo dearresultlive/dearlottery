@@ -1,16 +1,39 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import TargetNumbersTool from '../components/TargetNumbersTool';
+import TargetMatchHistory from '../components/TargetMatchHistory.astro';
 import TelegramBanner from '../components/TelegramBanner.astro';
 import AdBanner from '../components/AdBanner.astro';
-import { fetchFrequencyAnalytics } from '../lib/api';
+import { fetchFrequencyAnalytics, fetchLatestDraws, fetchDrawsByDate } from '../lib/api';
+import { getRecentTargetMatchProof } from '../lib/target-matches';
 import { getISTDateString, getISTNow } from '../lib/lottery-utils';
 
 const istNow = getISTNow();
 const todayDateStr = getISTDateString(istNow);
 const todayFormatted = todayDateStr.split('-').reverse().join('-');
 
-const analytics = await fetchFrequencyAnalytics();
+const yesterday = new Date(istNow);
+yesterday.setDate(yesterday.getDate() - 1);
+const yesterdayDateStr = getISTDateString(yesterday);
+
+const [analytics, latestDraws, yesterdayDraws] = await Promise.all([
+  fetchFrequencyAnalytics(),
+  fetchLatestDraws(),
+  fetchDrawsByDate(yesterdayDateStr)
+]);
+
+const recentMatchProof = getRecentTargetMatchProof([...(latestDraws || []), ...(yesterdayDraws || [])], 6);
+const latestMatch = recentMatchProof[0]
+  ? {
+      displayDate: recentMatchProof[0].displayDate,
+      slotLabel: recentMatchProof[0].slotLabel,
+      totalMatched: recentMatchProof[0].totalMatched,
+      samplePreview: recentMatchProof[0].sampleHits
+        .slice(0, 2)
+        .map(h => `${h.tier}: ${h.ticket}`)
+        .join(', ')
+    }
+  : null;
 
 const targetFaqItems = [
   {
@@ -101,11 +124,14 @@ Astro.response.headers.set('Cache-Control', 'public, max-age=60, s-maxage=300, s
 
     {/* Primary Target Board (Above the fold / immediate utility) */}
     <section id="target-tool">
-      <TargetNumbersTool client:load section="board" />
+      <TargetNumbersTool client:load section="board" latestMatch={latestMatch} />
     </section>
 
-    {/* Display Advertisement (300x250 CLS-safe, placed right between Target Board & Statistical Hub) */}
+    {/* Display Advertisement (300x250 CLS-safe, placed right between Target Board & Verified Match History) */}
     <AdBanner />
+
+    {/* Verified Real Gazette Match History Funneling Traffic to Homepage */}
+    <TargetMatchHistory matches={recentMatchProof} todayFormatted={todayFormatted} />
 
     {/* Statistical Intelligence Hub (Top Middles, Endings, 4-Digit Repeats, Heatmap) */}
     <section id="target-intelligence">
